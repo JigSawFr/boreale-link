@@ -5,7 +5,7 @@ CC      ?= cc
 CFLAGS  ?= -std=gnu11 -Wall -Wextra -Wshadow -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
            -fno-sanitize-recover=undefined
 OUT     := build/tests
-INC     := -Isource -Itests
+INC     := -Isource -Itests -Imodules/playguard/sync
 
 codec_SRC   := source/bl_json.c source/bl_kv.c source/mqtt_packet.c tests/codec/test.c
 session_SRC := source/mqtt_packet.c source/mqtt_client.c source/bl_session.c tests/session/test.c
@@ -20,7 +20,8 @@ latest_SRC  := source/bl_kv.c source/bl_link_conf.c source/bl_latest.c tests/lat
 http_SRC    := source/bl_http.c tests/http/test.c
 ntp_SRC     := source/bl_ntp.c source/bl_net.c tests/ntp/test.c
 agent_conf_SRC := source/bl_kv.c source/bl_agent_conf.c tests/agent_conf/test.c
-TESTS       := codec session link_conf app notices cache prefs updates relay latest http ntp agent_conf
+rules_SRC   := source/bl_kv.c source/bl_jread.c modules/playguard/sync/sync_rules.c tests/rules/test.c
+TESTS       := codec session link_conf app notices cache prefs updates relay latest http ntp agent_conf rules
 
 .PHONY: test clean
 test: $(addprefix $(OUT)/,$(TESTS))
