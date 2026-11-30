@@ -58,6 +58,9 @@ bool sync_week_date_add(const char *date, int delta, char out[11])
     if (!date_parts(date, &y, &m, &d)) return false;
     civil_from_days(days_from_civil(y, m, d) + delta, &y, &m, &d);
     if (y < 1970 || y > 2999) return false;
+    // civil_from_days gives 1..12 and 1..31; say so, so that -Wformat-truncation
+    // sees a two-digit month and day.
+    if (m < 1 || m > 12 || d < 1 || d > 31) return false;
     snprintf(out, 11, "%04d-%02d-%02d", y, m, d);
     return true;
 }
