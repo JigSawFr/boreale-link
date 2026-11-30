@@ -1,4 +1,5 @@
-// sync_apply: the orders for the eye-care pauses (break_interval, break_pause):
+// sync_apply: the orders for the eye-care pauses (break_interval, break_pause)
+// and the weekly budget (week_budget):
 // whole minutes within the bounds, the interval's 0 meaning "no pauses", both
 // taken as timer writes and handed to the host, not carried out on the console.
 // Copyright (C) 2026 JigSawFr.  GPLv3-or-later (see LICENSE).
@@ -41,6 +42,23 @@ static void test_pause(void)
     CHECK(parse("break_pause", "x", &in) == SyncReason_Invalid);
 }
 
+static void test_week_budget(void)
+{
+    SyncIntent in;
+    CHECK(parse("week_budget", "300", &in) == SyncReason_None);
+    CHECK(in.kind == SyncIntent_WeekBudget && in.minutes == 300);
+    CHECK(parse("week_budget", "0", &in) == SyncReason_None && in.minutes == 0);   // no budget
+    CHECK(parse("week_budget", "10080", &in) == SyncReason_None && in.minutes == 10080);
+    CHECK(parse("week_budget", "10081", &in) == SyncReason_OutOfRange);
+    CHECK(parse("week_budget", "-5", &in) == SyncReason_Invalid);
+    CHECK(parse("week_budget", "2.5", &in) == SyncReason_Invalid);
+    CHECK(parse("week_budget", "", &in) == SyncReason_Invalid);
+    CHECK(sync_intent_is_week_budget(SyncIntent_WeekBudget) && !sync_intent_is_week_budget(SyncIntent_BreakPause));
+    CHECK(!sync_intent_is_breaks(SyncIntent_WeekBudget));
+    CHECK(sync_intent_needs_timer_writes(SyncIntent_WeekBudget) && sync_intent_on_console(SyncIntent_WeekBudget));
+    CHECK(!sync_intent_harmless(SyncIntent_WeekBudget));
+}
+
 static void test_kinds(void)
 {
     CHECK(sync_intent_is_breaks(SyncIntent_BreakInterval) && sync_intent_is_breaks(SyncIntent_BreakPause));
@@ -56,6 +74,7 @@ int main(void)
 {
     test_interval();
     test_pause();
+    test_week_budget();
     test_kinds();
     return CHECK_DONE("apply: break orders assertions passed");
 }

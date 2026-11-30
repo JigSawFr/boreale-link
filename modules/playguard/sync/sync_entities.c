@@ -16,6 +16,8 @@
 #define E_LIMIT "\"min\":0,\"max\":1440,\"step\":5,\"mode\":\"box\"," E_MINUTES ",\"ent_cat\":\"config\""
 // The pauses (rules.json's breaks, sync_breaks.h): the interval 0 is "no pauses".
 #define E_BREAK(min, max) "\"min\":" #min ",\"max\":" #max ",\"step\":1,\"mode\":\"box\"," E_MINUTES ",\"ent_cat\":\"config\""
+// The weekly budget (rules.json's week_budget_min, sync_week.h): 0 is "no budget".
+#define E_WEEK "\"min\":0,\"max\":10080,\"step\":5,\"mode\":\"box\"," E_MINUTES ",\"ent_cat\":\"config\""
 #define E_DIAG "\"ent_cat\":\"diagnostic\""
 #define E_CONFIG "\"ent_cat\":\"config\""
 // Off until turned on on the device page: what few dashboards need.
@@ -101,6 +103,16 @@ static const SyncEntity ENTITIES[] = {
     { "next_break", "sensor", SyncWrite_None, "Next break",
       "{{ as_datetime(value_json.breaks.next_ts) if value_json.breaks.next_ts else None }}",
       "\"dev_cla\":\"timestamp\",\"ic\":\"mdi:eye-refresh-outline\"", D_STATE },
+
+    // The weekly play budget (PlayGuard#569), kept in rules.json and applied by
+    // the agent (0: none), and what the week shows while one is set: what was
+    // played and what is left (null without a budget).
+    { "week_budget", "number", SyncWrite_Timer, "Weekly limit", "{{ value_json.week.budget_min }}",
+      E_WEEK ",\"ic\":\"mdi:calendar-clock\"", D_STATE },
+    { "week_played", "sensor", SyncWrite_None, "Played this week", "{{ value_json.week.played_min }}",
+      E_MINUTES ",\"ic\":\"mdi:calendar-check\"", D_STATE },
+    { "week_left", "sensor", SyncWrite_None, "Left this week", "{{ value_json.week.left_min }}",
+      E_MEASURE ",\"ic\":\"mdi:calendar-end\"", D_STATE },
 
     // switches
     { "console_lock", "switch", SyncWrite_Timer, "Block all games", "{{ value_json.timer.console_locked }}",

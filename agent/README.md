@@ -81,7 +81,12 @@ boreale-kit's `tests/sysmodule_flow/`).
   PlayGuard is not open (it then takes the order). The state tells them
   (`breaks`: `interval_min`, `pause_min`, `next_ts`, null when not known), and
   the *Next break* sensor is the time the block in progress ends, while
-  someone plays and the pause is armed. With no broker set, the
+  someone plays and the pause is armed. The weekly budget is set the same
+  way: the number *Weekly limit* (`week_budget`, minutes, 0 takes it off)
+  rewrites `week_budget_min` in `rules.json` (every other key kept, `no_rules`
+  without the file), and the state's `week` object tells `budget_min`,
+  `played_min` and `left_min` (null without a budget, or while the week cannot
+  be told), for the sensors *Played this week* and *Left this week*. With no broker set, the
   agent runs the rules and nothing else. **The weekly budget** (`week_budget_min` in `rules.json`, minutes, 0 or
   absent for none; `week_first_day`, 0 = Sunday, 1 when absent): today's limit
   is the nominal one capped by what the week still has this morning, written

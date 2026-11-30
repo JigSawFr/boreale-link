@@ -45,6 +45,14 @@ typedef struct {
     uint64_t next_ts;                   // user clock, POSIX seconds: when the next pause is due; 0 not known
 } SyncBreaksView;
 
+// The weekly budget (rules.json's `week_budget_min`) and the week it holds.
+typedef struct {
+    bool     enabled;
+    int      budget_min;
+    bool     week_known;   // played_min and left_min were worked out
+    int      played_min, left_min;
+} SyncWeekView;
+
 typedef struct {
     const char        *source;          // "agent" or "app"
     uint64_t           ts;              // user clock, POSIX seconds
@@ -67,6 +75,7 @@ typedef struct {
     uint64_t           spent_ns;
     const SyncRecords *records;         // NULL: none
     const SyncBreaksView *breaks;       // NULL: not known (no rules.json, or not readable)
+    const SyncWeekView   *week;         // NULL: not known (no rules.json, or not readable)
 
     bool               activity_ok;     // today's play-log total
     uint32_t           activity_s;

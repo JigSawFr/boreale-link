@@ -226,6 +226,20 @@ static void breaks(BlJson *j, const SyncSnapshot *s)
     bl_json_obj_end(j);
 }
 
+// `week`: budget_min 0 is "no weekly budget"; what was played and what is left
+// are null without one, or while the week cannot be told (no date, no reading).
+static void week(BlJson *j, const SyncSnapshot *s)
+{
+    const SyncWeekView *w = s->week;
+    bl_json_key(j, "week");
+    bl_json_obj(j);
+    bl_json_kint_or_null(j, "budget_min", w != NULL, w && w->enabled ? w->budget_min : 0);
+    const bool known = w && w->enabled && w->week_known;
+    bl_json_kint_or_null(j, "played_min", known, known ? w->played_min : 0);
+    bl_json_kint_or_null(j, "left_min", known, known ? w->left_min : 0);
+    bl_json_obj_end(j);
+}
+
 static void activity_today(BlJson *j, const SyncSnapshot *s)
 {
     // Play time (publish_activity): null while it is not published.
@@ -282,6 +296,7 @@ size_t sync_state_build(const SyncSnapshot *s, char *out, size_t cap)
     controls(&j, s);
     timer(&j, s);
     breaks(&j, s);
+    week(&j, s);
     activity_today(&j, s);
     link(&j, s);
     bl_json_key(&j, "profiles");

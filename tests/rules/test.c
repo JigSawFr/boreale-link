@@ -504,6 +504,65 @@ static void test_set_breaks(void)
     CHECK(!sync_rules_set_breaks(FILE_, sizeof(FILE_) - 1, &b, out, 40, &n));
 }
 
+// The same file with its weekly budget set, or taken off: every other key kept.
+static void test_set_week_budget(void)
+{
+    static const char FILE_[] = "{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60],\"week_first_day\":0,\"breaks\":{\"interval\":30,\"pause\":5},\"future\":[1]}";
+    char out[SYNC_RULES_FILE_MAX], again[SYNC_RULES_FILE_MAX];
+    size_t n = 0, m = 0;
+    SyncRules r;
+    CHECK(sync_rules_set_week_budget(FILE_, sizeof(FILE_) - 1, 300, out, sizeof(out), &n));
+    sync_rules_parse(&r, out, n);
+    CHECK(r.valid && r.week_budget_min == 300 && r.week_first_day == 0 && r.breaks.enabled && r.nominal[3] == 60);
+    CHECK(strstr(out, "\"future\":[1]") != NULL);
+    // Replaced, then removed.
+    CHECK(sync_rules_set_week_budget(out, n, 420, again, sizeof(again), &m));
+    sync_rules_parse(&r, again, m);
+    CHECK(r.week_budget_min == 420 && strstr(again, "\"week_budget_min\":300") == NULL);
+    CHECK(sync_rules_set_week_budget(again, m, 0, out, sizeof(out), &n));
+    sync_rules_parse(&r, out, n);
+    CHECK(r.valid && r.week_budget_min == 0 && strstr(out, "week_budget_min") == NULL && r.breaks.enabled);
+    // The most, and above it.
+    CHECK(sync_rules_set_week_budget(FILE_, sizeof(FILE_) - 1, SYNC_WEEK_BUDGET_MAX, out, sizeof(out), &n));
+    sync_rules_parse(&r, out, n);
+    CHECK(r.week_budget_min == SYNC_WEEK_BUDGET_MAX);
+    CHECK(!sync_rules_set_week_budget(FILE_, sizeof(FILE_) - 1, SYNC_WEEK_BUDGET_MAX + 1, out, sizeof(out), &n));
+    // The pauses do not touch the budget, and the budget not the pauses.
+    CHECK(sync_rules_set_week_budget(FILE_, sizeof(FILE_) - 1, 300, out, sizeof(out), &n));
+    SyncBreaks b = { true, 45, 10 };
+    CHECK(sync_rules_set_breaks(out, n, &b, again, sizeof(again), &m));
+    sync_rules_parse(&r, again, m);
+    CHECK(r.week_budget_min == 300 && r.breaks.interval_min == 45);
+    // An unreadable or newer file is never rewritten; a small buffer gives nothing.
+    static const char NEWER[] = "{\"schema\":2,\"nominal\":[60,60,60,60,60,60,60]}";
+    CHECK(!sync_rules_set_week_budget(NEWER, sizeof(NEWER) - 1, 300, out, sizeof(out), &n));
+    CHECK(!sync_rules_set_week_budget("", 0, 300, out, sizeof(out), &n));
+    CHECK(!sync_rules_set_week_budget(FILE_, sizeof(FILE_) - 1, 300, out, 40, &n));
+}
+
+// The week the state tells: what was played and what is left, only with a budget that applies.
+static void test_week_view(void)
+{
+    const SyncRules r = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60],\"week_budget_min\":150}");
+    SyncWeekLedger l;
+    ledger_of(&l, "2026-11-30=3600\n");
+    SyncRulesInput in = input(2, true, 1800, "2026-12-01", false, 0);   // Tuesday, half an hour in
+    in.ledger = &l;
+    SyncWeekPlan p;
+    CHECK(sync_rules_week(&r, &in, &p) && p.active);
+    CHECK(p.played_week_s == 5400 && p.left_min == 60 && !p.exhausted);
+    const SyncRules none = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60]}");
+    CHECK(!sync_rules_week(&none, &in, &p) && !p.active);
+    const SyncRules off = parse("{\"schema\":1,\"active\":false,\"nominal\":[60,60,60,60,60,60,60],\"week_budget_min\":150}");
+    CHECK(!sync_rules_week(&off, &in, &p));
+    // No date and nothing seen: the week cannot be told.
+    SyncWeekLedger empty;
+    ledger_of(&empty, "");
+    in.date = "";
+    in.ledger = &empty;
+    CHECK(!sync_rules_week(&r, &in, &p));
+}
+
 int main(void)
 {
     test_parse();
@@ -524,5 +583,7 @@ int main(void)
     test_budget_through_the_plan();
     test_budget_without_date_or_clock();
     test_set_breaks();
+    test_set_week_budget();
+    test_week_view();
     return CHECK_DONE("rules: assertions passed");
 }

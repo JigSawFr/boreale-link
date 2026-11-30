@@ -80,9 +80,14 @@ void sync_rules_parse(SyncRules *r, const char *text, size_t len);
 // removed), every other key kept as written, a newer version's too. Only a
 // file sync_rules_parse reads as valid is rewritten; false (nothing written to
 // `out`) for any other, or when `cap` is too small. The pauses are the one
-// part of rules.json the agent writes (an order from Home Assistant); the
-// week is PlayGuard's.
+// part of rules.json the agent writes (an order from Home Assistant), with the
+// weekly budget below; the nominal week is PlayGuard's.
 bool sync_rules_set_breaks(const char *text, size_t len, const SyncBreaks *b, char *out, size_t cap, size_t *n);
+
+// The same for `week_budget_min` (0: the key removed; above SYNC_WEEK_BUDGET_MAX:
+// false). The budget is PlayGuard's setting, which Home Assistant's number
+// *Weekly limit* also sets; `week_first_day` and the nominal week stay as written.
+bool sync_rules_set_week_budget(const char *text, size_t len, uint16_t budget_min, char *out, size_t cap, size_t *n);
 
 // What the agent last wrote, per day, SYNC_RULES_NOLIMIT-free: a day it has
 // not written is SYNC_RULES_NONE.
@@ -120,6 +125,11 @@ typedef struct {
     bool        breaks_ok;
     uint64_t    at_s;
 } SyncRulesInput;
+
+// The weekly budget's plan for these readings, as sync_rules_effective uses it
+// (what was played this week, what is left). false, and `p` cleared, when no
+// budget applies (rules off, not valid, none set) or the date is not known.
+bool sync_rules_week(const SyncRules *r, const SyncRulesInput *in, SyncWeekPlan *p);
 
 // The effective week: the nominal one lowered by the rules, never above it.
 // The pauses lower today's limit to the end of the block in progress (`breaks`
