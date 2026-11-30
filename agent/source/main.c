@@ -51,6 +51,7 @@
 #include "sync_state.h"
 #include "sync_system.h"
 #include "sync_notices.h"
+#include "sync_rules.h"
 #include "sync_titles.h"
 #include "sync_watch.h"
 #include "core/sysinfo.h"
@@ -73,6 +74,7 @@
 static char g_system_dir[64];
 static char NRO_STATE[96], AGENT_STATE[96], AGENT_EVENTS[96], NAMES[96], INTEGRATION[96], AGENT_WATCHDOG[96];
 static char ICONS[96], AGENT_ICONS[96], TITLES[96];
+static char RULES_JSON[96], RULES_STATE[96];   // the local rules: PlayGuard's, and the agent's record
 static bool g_emummc;
 
 #define ACTIVITY_EVERY_MS (5 * 60 * 1000ULL)
@@ -304,6 +306,8 @@ static void system_paths(void)
     snprintf(ICONS, sizeof(ICONS), "%s/sync/icons.txt", g_system_dir);
     snprintf(AGENT_ICONS, sizeof(AGENT_ICONS), "%s/sync/agent_icons.txt", g_system_dir);
     snprintf(TITLES, sizeof(TITLES), "%s/sync/titles.txt", g_system_dir);
+    snprintf(RULES_JSON, sizeof(RULES_JSON), "%s/rules.json", g_system_dir);
+    snprintf(RULES_STATE, sizeof(RULES_STATE), "%s/sync/rules_state.txt", g_system_dir);
 }
 
 // ---- the agent's state ----
@@ -757,14 +761,17 @@ static bool save_records_first(void *ctx, const SyncRecords *r)
     return n && write_file(AGENT_STATE, out, n);
 }
 
-static void exec_order(const SyncIntent *in, const char *entity, const char *payload, SyncOutcome *out)
+// Carries `in` out on the console, as an order from the broker would be.
+// `timer_writes`: the limit writes are allowed (sync.conf's remote_timer_writes
+// for an order; the local rules are the parent's own setting, so always).
+static void exec_with(const SyncIntent *in, bool timer_writes, SyncOutcome *out)
 {
     char today[11];
     int weekday = -1;
     today_text(today, &weekday);
     SyncExecCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
-    ctx.remote_timer_writes = g_conf.remote_timer_writes;
+    ctx.remote_timer_writes = timer_writes;
     ctx.weekday = weekday;
     ctx.today = today;
     ctx.rec = &g_records;
@@ -775,6 +782,11 @@ static void exec_order(const SyncIntent *in, const char *entity, const char *pay
     sync_exec(in, &ctx, out);
     phase(was);
     if (out->records_changed) save_records();
+}
+
+static void exec_order(const SyncIntent *in, const char *entity, const char *payload, SyncOutcome *out)
+{
+    exec_with(in, g_conf.remote_timer_writes, out);
     if (out->applied && out->changed) append_event(entity, payload, out);
 }
 
@@ -1420,6 +1432,98 @@ static void checks_thread(void *arg)
     }
 }
 
+// ---- the local rules ----
+//
+// PlayGuard's rules for the play timer (a weekly budget, breaks) are applied
+// here, whatever is running and with or without the remote link: every
+// SYNC_RULES_EVERY_MS the agent reads rules.json, the console's limits and
+// today's play time (1952), and writes the limits through the same gate as an
+// order from the broker (sync_exec). What to write is sync_rules.h's. Nothing
+// runs while PlayGuard is open (it is then the only one reading the console
+// and applies its own rules), while the agent is asked to leave the broker,
+// or without PlayGuard's module. No rules.json, or an unreadable or newer
+// one: the console is left as it is.
+#if PT_DAY_NOLIMIT != SYNC_RULES_NOLIMIT
+#error "sync_rules.h's no-limit value must be the console layer's"
+#endif
+static SyncRules      g_rules;
+static SyncRulesState g_rules_state;
+static bool           g_rules_state_read;
+static uint64_t       g_rules_at;
+static char           g_rules_last[32];   // the last failure logged, not said again every minute
+
+static void rules_state_save(void)
+{
+    char out[256];
+    const size_t n = sync_rules_state_write(&g_rules_state, out, sizeof(out));
+    if (n) write_file(RULES_STATE, out, n);
+}
+
+static bool rules_owns_any(void)
+{
+    for (int d = 0; d < 7; d++)
+        if (g_rules_state.written[d] != SYNC_RULES_NONE) return true;
+    return false;
+}
+
+static void rules_tick(uint64_t now, bool app_session)
+{
+    if (!g_module_on || g_stopped || app_session || !RULES_JSON[0]) return;
+    if (g_rules_at && now - g_rules_at < SYNC_RULES_EVERY_MS) return;
+    g_rules_at = now ? now : 1;
+    if (!g_rules_state_read) {
+        const size_t m = read_file(RULES_STATE, g_text, sizeof(g_text));
+        sync_rules_state_parse(&g_rules_state, m ? g_text : "", m);
+        g_rules_state_read = true;
+    }
+    const size_t n = read_file(RULES_JSON, g_text, sizeof(g_text));
+    sync_rules_parse(&g_rules, g_text, n);
+    // Nothing to apply, nothing of the agent's to put back: no read of the console.
+    if (!g_rules.valid || (!g_rules.active && !rules_owns_any())) return;
+
+    static PtState pt;
+    static PtSample sample;
+    const char *was = phase("the rules (pctl)");
+    pctl_play_timer_query(&pt);
+    pctl_play_timer_sample(&sample);
+    phase(was);
+    const bool console_ok = pt.fw_supported && pt.valid;
+
+    char date[11];
+    SyncRulesInput in;
+    memset(&in, 0, sizeof(in));
+    today_text(date, &in.weekday);
+    in.date = date;
+    in.spent_ok = R_SUCCEEDED(sample.session_rc) && R_SUCCEEDED(sample.spent_rc);
+    in.spent_s = (uint32_t)(sample.spent_ns / 1000000000ULL);
+    uint16_t effective[7];
+    sync_rules_effective(&g_rules, &in, effective);
+    SyncRulesPlan plan;
+    sync_rules_plan(&g_rules, &g_rules_state, pt.day_min, console_ok, effective, &plan);
+    if (!plan.write) return;
+
+    SyncIntent intent;
+    memset(&intent, 0, sizeof(intent));
+    intent.kind = SyncIntent_LimitsWeek;
+    intent.mask = plan.mask;
+    memcpy(intent.days, pt.day_min, sizeof(intent.days));
+    for (int d = 0; d < 7; d++)
+        if (plan.mask & (1u << d)) intent.days[d] = plan.days[d];
+    SyncOutcome out;
+    sync_outcome_init(&out);
+    exec_with(&intent, true, &out);
+    if (out.applied) {
+        g_rules_last[0] = '\0';
+        if (!out.changed) return;
+        sync_rules_wrote(&g_rules_state, &g_rules, &plan);
+        rules_state_save();
+        slog("rules: %s", plan.why, NULL);
+    } else if (strcmp(g_rules_last, sync_reason_name(out.reason))) {
+        snprintf(g_rules_last, sizeof(g_rules_last), "%s", sync_reason_name(out.reason));
+        slog("rules not applied: %s", g_rules_last, NULL);
+    }
+}
+
 static void reload(bool force)
 {
     if (!s_sd_mounted) {   // not there at boot: tried again here
@@ -1741,6 +1845,8 @@ int main(int argc, char **argv)
         if (g_stopped || !g_conf_ok || !g_conf.enabled || sync_conf_problem(&g_conf)) {
             phase(PHASE_LINK);
             if (!g_stopped) engine_stop();
+            // The local rules need no broker: with none set, they still run.
+            rules_tick(now, session);
             publish_status();
             phase("waiting (link off)");
             svcSleepThread(1000000000ULL);
@@ -1769,6 +1875,7 @@ int main(int argc, char **argv)
             hand_over();
         }
         relay_pump();
+        rules_tick(now, session);
         phase(PHASE_LINK);
         const int sleep_ms = sync_engine_step(&g_engine, 500);
         phase(PHASE_ICON);

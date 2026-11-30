@@ -50,6 +50,23 @@ boreale-kit's `tests/sysmodule_flow/`).
   against a time server, from a thread of its own (every 12 h and 2 h, retried
   after a failure): `latest.conf` and the `latest` and `clock` of `system`. See
   the library's README, « What the agent checks ».
+- Applies the play timer's **local rules** with or without a broker
+  (`modules/playguard/sync/sync_rules.h`). PlayGuard keeps the week the parent
+  set in `nand/<system>/rules.json` (`schema` 1: `nominal`, seven limits
+  Sunday first in minutes, 1440 for none; `active`); every 60 s, while
+  PlayGuard's module is on and PlayGuard is closed, the agent reads it, the
+  console's limits and today's play time (1952), and writes the limits that
+  differ through the same gate as an order (`sync_exec`, `LimitsWeek`). The
+  effective week is never above the nominal one: a limit above it is lowered at
+  once, one the agent lowered is raised again when the rule allows it, and one
+  someone else set is left alone. Switching the rules off (`active` false) puts
+  the nominal week back on the days the agent had lowered. What the agent
+  wrote is in `sync/rules_state.txt`. No `rules.json`, an unreadable or newer
+  one: the console is left as it is. If the agent stops, the console keeps the
+  last effective week, at or below the nominal one. The rules themselves (a
+  weekly budget, breaks) are not in yet: with none, the effective week is the
+  nominal one, so nothing is written. With no broker set, the agent runs the
+  rules and nothing else.
 - Changes nothing when PlayGuard was in read-only mode, or when the firmware
   is not the one PlayGuard last ran on (a system update PlayGuard has not
   checked): `nro_state.txt`.
