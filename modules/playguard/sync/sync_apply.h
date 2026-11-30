@@ -41,6 +41,7 @@ typedef enum {
     SyncIntent_Profile,         // profile
     SyncIntent_BreakInterval,   // minutes of play in a row between two pauses, 0 = no pauses
     SyncIntent_BreakPause,      // minutes of rest that count as a pause
+    SyncIntent_WeekBudget,      // minutes of play in the week, 0 = no weekly budget
     // Restrictions and locking (no unlock involved).
     SyncIntent_LockNow,
     SyncIntent_Level,           // level (PctlSafetyLevel)
@@ -86,7 +87,7 @@ typedef enum {
     SyncReason_Waiting,              // kept for PlayGuard to confirm (policy "ask")
     SyncReason_Busy,                 // PlayGuard could not take it now; try again
     SyncReason_BreaksOff,            // the pause's length needs the pauses on
-    SyncReason_NoRules,              // the pauses are kept in rules.json, which is not there (or not readable)
+    SyncReason_NoRules,              // the pauses and the weekly budget are kept in rules.json, which is not there (or not readable)
 } SyncReason;
 
 // Bytes of `payload` (not NUL-terminated) for `entity`. On success *out is
@@ -104,6 +105,8 @@ bool sync_intent_harmless(SyncIntentKind kind);
 // The intent changes the eye-care pauses (rules.json's `breaks`), not the
 // console: the host writes them (sync_rules_set_breaks).
 bool sync_intent_is_breaks(SyncIntentKind kind);
+// The same for the weekly budget (rules.json's `week_budget_min`).
+bool sync_intent_is_week_budget(SyncIntentKind kind);
 
 // "out_of_range" …, as the protocol names them.
 const char *sync_reason_name(SyncReason r);

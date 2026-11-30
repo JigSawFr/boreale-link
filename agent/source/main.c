@@ -339,6 +339,7 @@ static char     g_text[0x4000];          // files read
 static SyncRules      g_rules;
 static SyncRulesState g_rules_state;
 static SyncBreaksState g_breaks;      // the pauses' block in progress (memory only)
+static SyncWeekView   g_week_view;    // the weekly budget and the week, as the last reading found them
 static bool           g_rules_state_read;
 static uint64_t       g_rules_at;
 static char           g_rules_last[32];   // the last failure logged, not said again every minute
@@ -645,6 +646,13 @@ static size_t own_state(char *out, size_t cap)
         if (g_rules.active && g_rules.breaks.enabled && sync_breaks_next(&g_breaks, &next)) breaks_view.next_ts = next;
         s.breaks = &breaks_view;
     }
+    // The weekly budget, as rules.json says it and the last reading worked it out.
+    static SyncWeekView week_view;
+    week_view = g_week_view;
+    week_view.enabled = g_rules.valid && g_rules.week_budget_min;
+    week_view.budget_min = g_rules.week_budget_min;
+    if (!week_view.enabled || !g_rules.active) week_view.week_known = false;
+    if (g_rules.valid) s.week = &week_view;
     s.activity_ok = g_activity_ok;
     s.activity_s = g_activity_s;
     // What is in front, from the newest events (the totals above are read
@@ -804,11 +812,16 @@ static void exec_with(const SyncIntent *in, bool timer_writes, SyncOutcome *out)
 }
 
 static void exec_breaks(const SyncIntent *in, SyncOutcome *out);
+static void exec_week_budget(const SyncIntent *in, SyncOutcome *out);
 
 static void exec_order(const SyncIntent *in, const char *entity, const char *payload, SyncOutcome *out)
 {
     if (sync_intent_is_breaks(in->kind)) {   // rules.json, not the console: nothing for the history either
         exec_breaks(in, out);
+        return;
+    }
+    if (sync_intent_is_week_budget(in->kind)) {   // rules.json too
+        exec_week_budget(in, out);
         return;
     }
     exec_with(in, g_conf.remote_timer_writes, out);
@@ -1567,6 +1580,46 @@ static void exec_breaks(const SyncIntent *in, SyncOutcome *out)
     slog("breaks: %s", b.enabled ? "set" : "off", NULL);
 }
 
+// An order for the weekly budget (week_budget): rules.json's `week_budget_min`
+// is rewritten, every other key as it was (PlayGuard's week stays its own).
+static void exec_week_budget(const SyncIntent *in, SyncOutcome *out)
+{
+    out->applied = false;
+    if (!RULES_JSON[0]) {
+        out->reason = SyncReason_NoRules;
+        return;
+    }
+    const size_t n = read_file(RULES_JSON, g_text, sizeof(g_text));
+    SyncRules r;
+    sync_rules_parse(&r, g_text, n);
+    if (!r.valid) {
+        out->reason = SyncReason_NoRules;
+        return;
+    }
+    static char text[SYNC_RULES_FILE_MAX];
+    size_t len = 0;
+    if (!sync_rules_set_week_budget(g_text, n, in->minutes, text, sizeof(text), &len)) {
+        out->reason = SyncReason_Busy;
+        return;
+    }
+    out->applied = true;
+    out->reason = SyncReason_None;
+    out->source = "remote_week_budget";
+    if (in->minutes == r.week_budget_min) return;
+    if (!write_file(RULES_JSON, text, len)) {
+        out->applied = false;
+        out->reason = SyncReason_Busy;
+        return;
+    }
+    out->changed = true;
+    // The next reading applies it (the week to hold, the state); the state tells the number now.
+    sync_rules_parse(&g_rules, text, len);
+    memset(&g_week_view, 0, sizeof(g_week_view));
+    g_rules_at = 0;
+    sync_engine_state_changed(&g_engine);
+    slog("week budget: %s", in->minutes ? "set" : "off", NULL);
+}
+
 static void rules_tick(uint64_t now, bool app_session)
 {
     if (!g_module_on || g_stopped || app_session || !RULES_JSON[0]) return;
@@ -1635,6 +1688,21 @@ static void rules_tick(uint64_t now, bool app_session)
     }
     uint16_t effective[7];
     sync_rules_effective(&g_rules, &in, &g_breaks, effective);
+    {   // What the state tells of the week: played and left, once the budget is worked out.
+        SyncWeekPlan wp;
+        SyncWeekView view;
+        memset(&view, 0, sizeof(view));
+        if (sync_rules_week(&g_rules, &in, &wp)) {
+            view.week_known = true;
+            view.played_min = (int)(wp.played_week_s / 60);
+            view.left_min = wp.left_min;
+        }
+        if (view.week_known != g_week_view.week_known || view.played_min != g_week_view.played_min ||
+            view.left_min != g_week_view.left_min) {
+            g_week_view = view;
+            sync_engine_state_changed(&g_engine);
+        }
+    }
     if (g_breaks.last_event != SyncBreaksEvent_None && in.breaks_ok) {
         const SyncBreaksEvent ev = g_breaks.last_event;
         g_breaks.last_event = SyncBreaksEvent_None;
