@@ -9,6 +9,7 @@
 
 #include "../core/pctl_ops.h"
 #include "core/sysinfo.h"
+#include "sync_breaks.h"
 #include "sync_conf.h"
 #include "sync_exec.h"
 #include "sync_relay.h"
@@ -37,6 +38,13 @@ typedef enum {
     SyncNow_Suspended,     // the same, with a game (or homebrew) waiting in the background
 } SyncNow;
 
+// The eye-care pauses (rules.json's `breaks`) as the state tells them.
+typedef struct {
+    bool     enabled;
+    int      interval_min, pause_min;   // when enabled
+    uint64_t next_ts;                   // user clock, POSIX seconds: when the next pause is due; 0 not known
+} SyncBreaksView;
+
 typedef struct {
     const char        *source;          // "agent" or "app"
     uint64_t           ts;              // user clock, POSIX seconds
@@ -58,6 +66,7 @@ typedef struct {
     bool               spent_ok;        // 1952
     uint64_t           spent_ns;
     const SyncRecords *records;         // NULL: none
+    const SyncBreaksView *breaks;       // NULL: not known (no rules.json, or not readable)
 
     bool               activity_ok;     // today's play-log total
     uint32_t           activity_s;

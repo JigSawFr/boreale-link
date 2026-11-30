@@ -214,6 +214,18 @@ static void timer(BlJson *j, const SyncSnapshot *s)
     bl_json_obj_end(j);
 }
 
+// `breaks`: interval_min 0 is "no pauses"; the pause and the next one are null then.
+static void breaks(BlJson *j, const SyncSnapshot *s)
+{
+    const SyncBreaksView *b = s->breaks;
+    bl_json_key(j, "breaks");
+    bl_json_obj(j);
+    bl_json_kint_or_null(j, "interval_min", b != NULL, b && b->enabled ? b->interval_min : 0);
+    bl_json_kint_or_null(j, "pause_min", b && b->enabled, b ? b->pause_min : 0);
+    bl_json_kint_or_null(j, "next_ts", b && b->enabled && b->next_ts, b ? (int64_t)b->next_ts : 0);
+    bl_json_obj_end(j);
+}
+
 static void activity_today(BlJson *j, const SyncSnapshot *s)
 {
     // Play time (publish_activity): null while it is not published.
@@ -269,6 +281,7 @@ size_t sync_state_build(const SyncSnapshot *s, char *out, size_t cap)
     console(&j, s);
     controls(&j, s);
     timer(&j, s);
+    breaks(&j, s);
     activity_today(&j, s);
     link(&j, s);
     bl_json_key(&j, "profiles");

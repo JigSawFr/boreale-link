@@ -343,6 +343,59 @@ static void test_state_newer_schema(void)
     CHECK(!sync_rules_state_may_write(&s) && sync_rules_state_write(&s, out, sizeof(out)) == 0);   // never written over
 }
 
+// The same file with its `breaks` set: every other key kept, a newer version's too.
+static void test_set_breaks(void)
+{
+    static const char FILE_[] = "{\"schema\":1,\"active\":true,\"nominal\":[60,60,60,60,60,60,1440],\"future\":{\"a\":[1,2]}}";
+    char out[SYNC_RULES_FILE_MAX];
+    size_t n = 0;
+    SyncBreaks b = { true, 30, 5 };
+    // Added at the end.
+    CHECK(sync_rules_set_breaks(FILE_, sizeof(FILE_) - 1, &b, out, sizeof(out), &n));
+    SyncRules r;
+    sync_rules_parse(&r, out, n);
+    CHECK(r.valid && r.active && r.nominal[0] == 60 && r.nominal[6] == SYNC_RULES_NOLIMIT);
+    CHECK(r.breaks.enabled && r.breaks.interval_min == 30 && r.breaks.pause_min == 5);
+    CHECK(strstr(out, "\"future\":{\"a\":[1,2]}") != NULL);
+    // Replaced in the middle, then removed from every place.
+    char again[SYNC_RULES_FILE_MAX];
+    size_t m = 0;
+    b = (SyncBreaks){ true, 45, 10 };
+    CHECK(sync_rules_set_breaks(out, n, &b, again, sizeof(again), &m));
+    sync_rules_parse(&r, again, m);
+    CHECK(r.breaks.enabled && r.breaks.interval_min == 45 && r.breaks.pause_min == 10);
+    CHECK(strstr(again, "\"future\"") != NULL);
+    char gone[SYNC_RULES_FILE_MAX];
+    size_t g = 0;
+    CHECK(sync_rules_set_breaks(again, m, NULL, gone, sizeof(gone), &g));
+    sync_rules_parse(&r, gone, g);
+    CHECK(r.valid && !r.breaks.enabled && strstr(gone, "breaks") == NULL && strstr(gone, "\"future\"") != NULL);
+    // Off when there was nothing: unchanged in content.
+    CHECK(sync_rules_set_breaks(FILE_, sizeof(FILE_) - 1, NULL, out, sizeof(out), &n));
+    sync_rules_parse(&r, out, n);
+    CHECK(r.valid && !r.breaks.enabled && r.nominal[1] == 60);
+    // The first and the last member, whichever the order.
+    static const char FIRST[] = "{\"breaks\":{\"interval\":30,\"pause\":5},\"schema\":1,\"nominal\":[1,2,3,4,5,6,7]}";
+    CHECK(sync_rules_set_breaks(FIRST, sizeof(FIRST) - 1, NULL, out, sizeof(out), &n));
+    sync_rules_parse(&r, out, n);
+    CHECK(r.valid && !r.breaks.enabled && r.nominal[6] == 7);
+    b = (SyncBreaks){ true, 60, 15 };
+    CHECK(sync_rules_set_breaks(FIRST, sizeof(FIRST) - 1, &b, out, sizeof(out), &n));
+    sync_rules_parse(&r, out, n);
+    CHECK(r.breaks.interval_min == 60 && r.breaks.pause_min == 15 && r.nominal[0] == 1);
+    // Not valid breaks are not written; an unreadable or newer file is never rewritten; a small buffer gives nothing.
+    b = (SyncBreaks){ true, 10, 10 };
+    CHECK(sync_rules_set_breaks(FILE_, sizeof(FILE_) - 1, &b, out, sizeof(out), &n));
+    sync_rules_parse(&r, out, n);
+    CHECK(!r.breaks.enabled);
+    b = (SyncBreaks){ true, 30, 5 };
+    static const char NEWER[] = "{\"schema\":2,\"nominal\":[60,60,60,60,60,60,60]}";
+    CHECK(!sync_rules_set_breaks(NEWER, sizeof(NEWER) - 1, &b, out, sizeof(out), &n));
+    CHECK(!sync_rules_set_breaks("{\"schema\":1,", 13, &b, out, sizeof(out), &n));
+    CHECK(!sync_rules_set_breaks("", 0, &b, out, sizeof(out), &n));
+    CHECK(!sync_rules_set_breaks(FILE_, sizeof(FILE_) - 1, &b, out, 40, &n));
+}
+
 int main(void)
 {
     test_parse();
@@ -359,5 +412,6 @@ int main(void)
     test_wrote_keeps_what_it_lowered();
     test_state_round_trip();
     test_state_newer_schema();
+    test_set_breaks();
     return CHECK_DONE("rules: assertions passed");
 }

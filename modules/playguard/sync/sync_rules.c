@@ -179,6 +179,42 @@ void sync_rules_plan(const SyncRules *r, const SyncRulesState *state, const uint
     out->write = out->mask != 0;
 }
 
+bool sync_rules_set_breaks(const char *text, size_t len, const SyncBreaks *b, char *out, size_t cap, size_t *n)
+{
+    SyncRules r;
+    sync_rules_parse(&r, text, len);
+    if (!r.valid) return false;
+    BlJTok t[64];
+    const int count = bl_jread_parse(text, len, t, 64);
+    if (count < 1 || t[0].type != BlJ_Obj || cap < 3) return false;
+    // Every member but `breaks` as it was written (a newer version's too),
+    // then the new one.
+    size_t at = 0;
+    out[at++] = '{';
+    for (int i = 1, k = 0; k < t[0].size; k++) {
+        const int key = i;
+        i = bl_jread_skip(t, count, i + 1);
+        if (bl_jread_eq(text, &t[key], "breaks")) continue;
+        if (at > 1) out[at++] = ',';
+        const size_t m = bl_jread_member(text, t, count, key, out + at, cap - at);
+        if (!m) return false;
+        at += m;
+    }
+    if (b && sync_breaks_valid(b)) {
+        const size_t off = at > 1 ? at + 1 : at;   // after the comma
+        const int m = snprintf(out + off, cap - off, "\"breaks\":{\"interval\":%d,\"pause\":%d}", b->interval_min,
+                               b->pause_min);
+        if (m < 0 || (size_t)m + off + 2 > cap) return false;
+        if (at > 1) out[at++] = ',';
+        at += (size_t)m;
+    }
+    if (at + 2 > cap) return false;
+    out[at++] = '}';
+    out[at] = '\0';
+    *n = at;
+    return true;
+}
+
 void sync_rules_wrote(SyncRulesState *s, const SyncRules *r, const SyncRulesPlan *p)
 {
     for (int d = 0; d < 7; d++) {
