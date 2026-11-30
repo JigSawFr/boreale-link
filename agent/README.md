@@ -63,8 +63,7 @@ boreale-kit's `tests/sysmodule_flow/`).
   the nominal week back on the days the agent had lowered. What the agent
   wrote is in `sync/rules_state.txt`. No `rules.json`, an unreadable or newer
   one: the console is left as it is. If the agent stops, the console keeps the
-  last effective week, at or below the nominal one. The weekly budget is
-  not in yet. **Eye-care pauses** (`breaks`: `{"interval":30,"pause":5}`,
+  last effective week, at or below the nominal one. **Eye-care pauses** (`breaks`: `{"interval":30,"pause":5}`,
   minutes, `sync_breaks.h`): the console only has one limit per day, so the
   agent arms today's limit at the end of the block, `min(limit, t0 + interval)`,
   where `t0` is the play time at the block's start. At that limit the console
@@ -83,7 +82,16 @@ boreale-kit's `tests/sysmodule_flow/`).
   (`breaks`: `interval_min`, `pause_min`, `next_ts`, null when not known), and
   the *Next break* sensor is the time the block in progress ends, while
   someone plays and the pause is armed. With no broker set, the
-  agent runs the rules and nothing else.
+  agent runs the rules and nothing else. **The weekly budget** (`week_budget_min` in `rules.json`, minutes, 0 or
+  absent for none; `week_first_day`, 0 = Sunday, 1 when absent): today's limit
+  is the nominal one capped by what the week still has this morning, written
+  once; the days to come follow what is left, written ahead so that midnight
+  is covered (rewritten only when they fall by 15 min); the days gone by keep
+  their nominal limit. What was played comes from `sync/week_ledger.txt`
+  (`schema` 1, one `YYYY-MM-DD=seconds` line per local date, the last value of
+  the console's counter, the 14 newest dates) and from the play log (pdm), the
+  larger of the two. A clock set back does not give the budget back. See
+  `modules/playguard/sync/sync_week.h`.
 - Changes nothing when PlayGuard was in read-only mode, or when the firmware
   is not the one PlayGuard last ran on (a system update PlayGuard has not
   checked): `nro_state.txt`.

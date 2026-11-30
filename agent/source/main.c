@@ -74,7 +74,7 @@
 static char g_system_dir[64];
 static char NRO_STATE[96], AGENT_STATE[96], AGENT_EVENTS[96], NAMES[96], INTEGRATION[96], AGENT_WATCHDOG[96];
 static char ICONS[96], AGENT_ICONS[96], TITLES[96];
-static char RULES_JSON[96], RULES_STATE[96];   // the local rules: PlayGuard's, and the agent's record
+static char RULES_JSON[96], RULES_STATE[96], WEEK_LEDGER[96];   // the local rules: PlayGuard's, and the agent's record
 static bool g_emummc;
 
 #define ACTIVITY_EVERY_MS (5 * 60 * 1000ULL)
@@ -308,6 +308,7 @@ static void system_paths(void)
     snprintf(TITLES, sizeof(TITLES), "%s/sync/titles.txt", g_system_dir);
     snprintf(RULES_JSON, sizeof(RULES_JSON), "%s/rules.json", g_system_dir);
     snprintf(RULES_STATE, sizeof(RULES_STATE), "%s/sync/rules_state.txt", g_system_dir);
+    snprintf(WEEK_LEDGER, sizeof(WEEK_LEDGER), "%s/sync/week_ledger.txt", g_system_dir);
 }
 
 // ---- the agent's state ----
@@ -1470,12 +1471,28 @@ static void checks_thread(void *arg)
 #if PT_DAY_NOLIMIT != SYNC_RULES_NOLIMIT
 #error "sync_rules.h's no-limit value must be the console layer's"
 #endif
+static SyncWeekLedger g_ledger;           // the weekly budget's day ledger (week_ledger.txt)
+static bool           g_ledger_read;
+static bool           g_ledger_dirty;
+static uint64_t       g_ledger_saved_at;
+// The ledger is written when a date is new, and otherwise at most this often
+// (an agent that restarts loses what the play log, counted too, gives back).
+#define LEDGER_SAVE_EVERY_MS (5 * 60 * 1000ULL)
 
 static void rules_state_save(void)
 {
     char out[256];
     const size_t n = sync_rules_state_write(&g_rules_state, out, sizeof(out));
     if (n) write_file(RULES_STATE, out, n);
+}
+
+static void ledger_save(uint64_t now)
+{
+    g_ledger_dirty = false;
+    g_ledger_saved_at = now ? now : 1;
+    char out[512];
+    const size_t n = sync_week_ledger_write(&g_ledger, out, sizeof(out));
+    if (n) write_file(WEEK_LEDGER, out, n);
 }
 
 static bool rules_owns_any(void)
@@ -1580,6 +1597,33 @@ static void rules_tick(uint64_t now, bool app_session)
     in.date = date;
     in.spent_ok = R_SUCCEEDED(sample.session_rc) && R_SUCCEEDED(sample.spent_rc);
     in.spent_s = (uint32_t)(sample.spent_ns / 1000000000ULL);
+    // The weekly budget: what was played, by the ledger and by the play log.
+    const bool budget = g_rules.active && g_rules.week_budget_min;
+    if (budget) {
+        if (!g_ledger_read) {
+            const size_t m = read_file(WEEK_LEDGER, g_text, sizeof(g_text));
+            sync_week_ledger_parse(&g_ledger, m ? g_text : "", m);
+            g_ledger_read = true;
+        }
+        if (in.spent_ok && date[0]) {
+            const SyncWeekNote note = sync_week_ledger_note(&g_ledger, date, in.spent_s);
+            if (note != SyncWeekNote_Same) g_ledger_dirty = true;
+            if (g_ledger_dirty && (note == SyncWeekNote_NewDate || !g_ledger_saved_at ||
+                                   now - g_ledger_saved_at >= LEDGER_SAVE_EVERY_MS))
+                ledger_save(now);
+        }
+        read_activity(now, false);
+        // A read from before midnight counts today as yesterday: read again.
+        if (g_activity_ok && in.weekday >= 0 && g_day_wday[0] != in.weekday) read_activity(now, true);
+        in.ledger = &g_ledger;
+        in.journal_ok = g_activity_ok && date[0] && (in.weekday < 0 || g_day_wday[0] == in.weekday);
+        for (int k = 0; k < SYNC_WEEK_JOURNAL_DAYS; k++) {
+            uint32_t s = 0;
+            for (size_t i = 0; i < g_n_totals; i++) s += g_totals[i].day_s[k];
+            in.journal_s[k] = s;
+        }
+        in.console = console_ok ? pt.day_min : NULL;
+    }
     // The pauses need the console only warning at the limit, with its alarm on
     // (1458): else it would stop the game at each pause, or say nothing. The
     // user clock, which keeps going while the console sleeps, tells a pause.
