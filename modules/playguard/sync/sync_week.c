@@ -197,10 +197,10 @@ void sync_week_plan(const SyncWeekInput *in, SyncWeekPlan *p)
     // The date the rules count from: never before one the ledger has seen, so
     // a clock set back cannot give the week's budget back.
     char day[11] = "";
-    const char *newest = "";
+    char newest[11] = "";   // the newest date the ledger has seen (a copy: always 11 bytes)
     if (in->ledger)
         for (size_t i = 0; i < in->ledger->n; i++)
-            if (strcmp(in->ledger->days[i].date, newest) > 0) newest = in->ledger->days[i].date;
+            if (strcmp(in->ledger->days[i].date, newest) > 0) memcpy(newest, in->ledger->days[i].date, 11);
     if (sync_week_date_valid(in->today)) memcpy(day, in->today, 11);
     else if (newest[0]) memcpy(day, newest, 11);
     else return;   // no date at all
