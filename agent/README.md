@@ -63,10 +63,19 @@ boreale-kit's `tests/sysmodule_flow/`).
   the nominal week back on the days the agent had lowered. What the agent
   wrote is in `sync/rules_state.txt`. No `rules.json`, an unreadable or newer
   one: the console is left as it is. If the agent stops, the console keeps the
-  last effective week, at or below the nominal one. The rules themselves (a
-  weekly budget, breaks) are not in yet: with none, the effective week is the
-  nominal one, so nothing is written. With no broker set, the agent runs the
-  rules and nothing else.
+  last effective week, at or below the nominal one. The weekly budget is
+  not in yet. **Eye-care pauses** (`breaks`: `{"interval":30,"pause":5}`,
+  minutes, `sync_breaks.h`): the console only has one limit per day, so the
+  agent arms today's limit at the end of the block, `min(limit, t0 + interval)`,
+  where `t0` is the play time at the block's start. At that limit the console
+  says time is up (the game goes on: it is the console's warning mode). A
+  `pause` minutes without the play time moving (sleep, HOME menu, console
+  off: seen at the first reading after it) starts a new block; playing on past
+  the alarm starts one there. They apply only while the console warns without
+  suspending the game and its end-of-time alarm is on (1458), and only to
+  today; else the nominal week is back. The block is kept in memory: an agent
+  that restarts begins one where the play time is. With no broker set, the
+  agent runs the rules and nothing else.
 - Changes nothing when PlayGuard was in read-only mode, or when the firmware
   is not the one PlayGuard last ran on (a system update PlayGuard has not
   checked): `nro_state.txt`.

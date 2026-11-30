@@ -12,6 +12,19 @@
 #define NL SYNC_RULES_NOLIMIT
 #define NO SYNC_RULES_NONE
 
+static SyncRulesInput input(int weekday, bool spent_ok, uint32_t spent_s, const char *date, bool breaks_ok, uint64_t at_s)
+{
+    SyncRulesInput in;
+    memset(&in, 0, sizeof(in));
+    in.weekday = weekday;
+    in.spent_ok = spent_ok;
+    in.spent_s = spent_s;
+    in.date = date;
+    in.breaks_ok = breaks_ok;
+    in.at_s = at_s;
+    return in;
+}
+
 static SyncRules parse(const char *text)
 {
     SyncRules r;
@@ -46,16 +59,41 @@ static void test_unusable(void)
     CHECK(!parse("{\"schema\":\"1\",\"nominal\":[1,1,1,1,1,1,1]}").valid);
 }
 
+static void test_breaks_parse(void)
+{
+    SyncRules r = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60],\"breaks\":{\"interval\":30,\"pause\":5}}");
+    CHECK(r.valid && r.breaks.enabled && r.breaks.interval_min == 30 && r.breaks.pause_min == 5);
+    r = parse("{\"breaks\":{\"pause\":10,\"x\":[1,2],\"interval\":45},\"nominal\":[1,1,1,1,1,1,1],\"schema\":1}");
+    CHECK(r.valid && r.breaks.enabled && r.breaks.interval_min == 45 && r.breaks.pause_min == 10);   // key order free, unknown key skipped
+    // Unusable settings are off and never spoil the week.
+    const char *bad[] = {
+        "{\"interval\":30}", "{\"pause\":5}", "{\"interval\":4,\"pause\":1}", "{\"interval\":241,\"pause\":5}",
+        "{\"interval\":30,\"pause\":0}", "{\"interval\":30,\"pause\":61}", "{\"interval\":10,\"pause\":10}",
+        "{\"interval\":\"30\",\"pause\":5}", "{\"interval\":30.5,\"pause\":5}", "[30,5]", "7",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char text[200];
+        snprintf(text, sizeof(text), "{\"schema\":1,\"nominal\":[1,1,1,1,1,1,1],\"breaks\":%s}", bad[i]);
+        r = parse(text);
+        CHECK(r.valid && !r.breaks.enabled);
+    }
+    r = parse("{\"schema\":1,\"nominal\":[1,1,1,1,1,1,1]}");
+    CHECK(r.valid && !r.breaks.enabled);
+    // A newer file is none of our business, breaks included.
+    r = parse("{\"schema\":2,\"nominal\":[1,1,1,1,1,1,1],\"breaks\":{\"interval\":30,\"pause\":5}}");
+    CHECK(!r.valid && !r.breaks.enabled);
+}
+
 static void test_effective_not_above_nominal(void)
 {
     const SyncRules r = parse("{\"schema\":1,\"nominal\":[60,45,30,20,10,0,1440]}");
-    const SyncRulesInput in = { 2, true, 600, "2026-11-30" };
+    const SyncRulesInput in = input(2, true, 600, "2026-11-30", false, 0);
     uint16_t eff[7];
-    sync_rules_effective(&r, &in, eff);
+    sync_rules_effective(&r, &in, NULL, eff);
     for (int d = 0; d < 7; d++) CHECK(eff[d] <= r.nominal[d]);
     CHECK(eff[0] == 60 && eff[6] == NL);
     const SyncRules none = parse("");
-    sync_rules_effective(&none, &in, eff);   // no rules: nothing limited by them
+    sync_rules_effective(&none, &in, NULL, eff);   // no rules: nothing limited by them
     CHECK(eff[0] == NL);
 }
 
@@ -114,8 +152,8 @@ static void test_plan_off_restores_nominal(void)
     s.written[3] = 30;
     const uint16_t console[7] = { 60, 10, 15, 30, 60, 90, 60 };   // Tuesday: someone's; Friday above: the parent's
     uint16_t eff[7];
-    const SyncRulesInput in = { 1, false, 0, "" };
-    sync_rules_effective(&off, &in, eff);
+    const SyncRulesInput in = input(1, false, 0, "", false, 0);
+    sync_rules_effective(&off, &in, NULL, eff);
     SyncRulesPlan p = plan(&off, &s, console, true, eff);
     CHECK(p.write && p.mask == ((1u << 1) | (1u << 3)) && p.days[1] == 60 && p.days[3] == 60);
     CHECK(!strcmp(p.why, "restore"));
@@ -152,6 +190,121 @@ static void test_wrote_keeps_what_it_lowered(void)
     p.days[4] = 60;   // back at the nominal limit
     sync_rules_wrote(&s, &r, &p);
     CHECK(s.written[2] == 20 && s.written[4] == NO && s.written[0] == NO);
+}
+
+// The pauses through the effective week: today's limit is the end of the
+// block, only today's, never above the nominal one.
+static void test_breaks_effective(void)
+{
+    const SyncRules r =
+        parse("{\"schema\":1,\"nominal\":[120,120,120,120,120,120,1440],\"breaks\":{\"interval\":30,\"pause\":5}}");
+    SyncBreaksState st;
+    sync_breaks_reset(&st);
+    SyncRulesInput in = input(2, true, 600, "2026-11-30", true, 1000);
+    uint16_t eff[7];
+    sync_rules_effective(&r, &in, &st, eff);
+    CHECK(eff[2] == 40 && eff[0] == 120 && eff[1] == 120 && eff[3] == 120 && eff[6] == NL);   // 10 min played + 30
+    // Played on, still in the block.
+    in.spent_s = 1200;
+    in.at_s = 1600;
+    sync_rules_effective(&r, &in, &st, eff);
+    CHECK(eff[2] == 40);
+    // Past the alarm (2400 s): the next one is 30 min on.
+    in.spent_s = 2500;
+    in.at_s = 2900;
+    sync_rules_effective(&r, &in, &st, eff);
+    CHECK(eff[2] == 72 && st.last_event == SyncBreaksEvent_Continued);   // ceil((2500 + 1800) / 60)
+    // Sunday: no limit at all, the pauses still apply.
+    sync_breaks_reset(&st);
+    in.weekday = 6;
+    in.spent_s = 0;
+    sync_rules_effective(&r, &in, &st, eff);
+    CHECK(eff[6] == 30 && eff[2] == 120);
+}
+
+static void test_breaks_off_cases(void)
+{
+    const SyncRules on =
+        parse("{\"schema\":1,\"nominal\":[120,120,120,120,120,120,120],\"breaks\":{\"interval\":30,\"pause\":5}}");
+    SyncBreaksState st;
+    uint16_t eff[7];
+    const SyncRulesInput ok = input(1, true, 600, "2026-11-30", true, 1000);
+    SyncRulesInput in = ok;
+    // Each of these puts the nominal week back, and forgets the block.
+    in.breaks_ok = false;   // suspend mode or alarm off
+    sync_rules_effective(&on, &in, &st, eff);
+    CHECK(eff[1] == 120 && !st.started);
+    in = ok;
+    in.spent_ok = false;
+    sync_rules_effective(&on, &in, &st, eff);
+    CHECK(eff[1] == 120 && !st.started);
+    in = ok;
+    in.at_s = 0;   // no user clock
+    sync_rules_effective(&on, &in, &st, eff);
+    CHECK(eff[1] == 120 && !st.started);
+    in = ok;
+    in.weekday = -1;
+    sync_rules_effective(&on, &in, &st, eff);
+    for (int d = 0; d < 7; d++) CHECK(eff[d] == 120);
+    const SyncRules inactive = parse(
+        "{\"schema\":1,\"active\":false,\"nominal\":[120,120,120,120,120,120,120],\"breaks\":{\"interval\":30,\"pause\":5}}");
+    sync_rules_effective(&inactive, &ok, &st, eff);
+    CHECK(eff[1] == 120 && !st.started);
+    const SyncRules none = parse("{\"schema\":1,\"nominal\":[120,120,120,120,120,120,120]}");
+    sync_rules_effective(&none, &ok, &st, eff);
+    CHECK(eff[1] == 120 && !st.started);
+    sync_rules_effective(&on, &ok, NULL, eff);   // no memory given: no pauses
+    CHECK(eff[1] == 120);
+    // The block's end reaches the day's limit: the rule is gone, the limit is the nominal one.
+    const SyncRules shortday =
+        parse("{\"schema\":1,\"nominal\":[20,20,20,20,20,20,20],\"breaks\":{\"interval\":30,\"pause\":5}}");
+    sync_breaks_reset(&st);
+    sync_rules_effective(&shortday, &ok, &st, eff);
+    CHECK(eff[1] == 20);
+}
+
+// What the agent writes: the alarm lowers today's limit (the day is then the
+// agent's own), raises it at the next block, and puts the nominal one back
+// when the pauses cannot apply any more.
+static void test_breaks_plan(void)
+{
+    const SyncRules on =
+        parse("{\"schema\":1,\"nominal\":[120,120,120,120,120,120,120],\"breaks\":{\"interval\":30,\"pause\":5}}");
+    SyncRulesState s;
+    sync_rules_state_clear(&s);
+    SyncBreaksState st;
+    sync_breaks_reset(&st);
+    SyncRulesInput in = input(3, true, 0, "2026-11-30", true, 10000);
+    uint16_t eff[7], console[7] = { 120, 120, 120, 120, 120, 120, 120 };
+    sync_rules_effective(&on, &in, &st, eff);
+    SyncRulesPlan p = plan(&on, &s, console, true, eff);
+    CHECK(p.write && p.mask == (1u << 3) && p.days[3] == 30 && !strcmp(p.why, "lower"));
+    sync_rules_wrote(&s, &on, &p);
+    console[3] = 30;
+    CHECK(s.written[3] == 30);
+    // A pause (no play for 6 minutes), then play: the block restarts from the new time.
+    in.spent_s = 1700;
+    in.at_s = 11000;
+    sync_rules_effective(&on, &in, &st, eff);   // still in the block (alarm 1800)
+    in.at_s = 11400;
+    sync_rules_effective(&on, &in, &st, eff);   // idle 400 s >= 300: paused
+    CHECK(st.last_event == SyncBreaksEvent_Paused && eff[3] == 59);   // 1700 + 1800 = 3500 s, rounded up to 59 min
+    p = plan(&on, &s, console, true, eff);
+    CHECK(p.write && p.days[3] == 59 && !strcmp(p.why, "raise"));   // ours: raised
+    sync_rules_wrote(&s, &on, &p);
+    console[3] = 59;
+    // A limit someone else set is left alone.
+    console[3] = 45;
+    p = plan(&on, &s, console, true, eff);
+    CHECK(!p.write);
+    // The console turns to suspend mode: the nominal week is back, the day is the parent's again.
+    console[3] = 59;
+    in.breaks_ok = false;
+    sync_rules_effective(&on, &in, &st, eff);
+    p = plan(&on, &s, console, true, eff);
+    CHECK(p.write && p.days[3] == 120);
+    sync_rules_wrote(&s, &on, &p);
+    CHECK(s.written[3] == NO);
 }
 
 static void test_state_round_trip(void)
@@ -195,6 +348,10 @@ int main(void)
     test_parse();
     test_unusable();
     test_effective_not_above_nominal();
+    test_breaks_parse();
+    test_breaks_effective();
+    test_breaks_off_cases();
+    test_breaks_plan();
     test_plan_lowers_at_once();
     test_plan_raises_only_what_it_lowered();
     test_plan_off_restores_nominal();
