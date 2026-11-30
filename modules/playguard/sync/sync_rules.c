@@ -20,11 +20,33 @@ static bool limit_from_wire(int64_t v, uint16_t *out)
     return true;
 }
 
+// "breaks": two integers in range; anything else is off, and never spoils the rest of the file.
+static SyncBreaks breaks_parse(const char *text, const BlJTok *t, int n, int obj)
+{
+    SyncBreaks b = { false, 0, 0 };
+    if (t[obj].type != BlJ_Obj) return b;
+    bool have_i = false, have_p = false;
+    int64_t i64 = 0, p64 = 0;
+    for (int i = obj + 1, k = 0; k < t[obj].size && i < n; k++) {
+        const int key = i, val = i + 1;
+        if (bl_jread_eq(text, &t[key], "interval")) have_i = bl_jread_int(text, &t[val], &i64);
+        else if (bl_jread_eq(text, &t[key], "pause")) have_p = bl_jread_int(text, &t[val], &p64);
+        i = bl_jread_skip(t, n, val);
+    }
+    if (!have_i || !have_p || i64 < SYNC_BREAKS_MIN_INTERVAL || i64 > SYNC_BREAKS_MAX_INTERVAL ||
+        p64 < SYNC_BREAKS_MIN_PAUSE || p64 > SYNC_BREAKS_MAX_PAUSE)
+        return b;
+    b.interval_min = (int)i64;
+    b.pause_min = (int)p64;
+    b.enabled = sync_breaks_valid(&b);
+    return b.enabled ? b : (SyncBreaks){ false, 0, 0 };
+}
+
 void sync_rules_parse(SyncRules *r, const char *text, size_t len)
 {
     sync_rules_clear(r);
-    BlJTok t[48];
-    const int n = bl_jread_parse(text, len, t, 48);
+    BlJTok t[64];
+    const int n = bl_jread_parse(text, len, t, 64);
     if (n < 1 || t[0].type != BlJ_Obj) return;
     int64_t schema = 1;
     bool active = true, have_active = false;
@@ -32,6 +54,7 @@ void sync_rules_parse(SyncRules *r, const char *text, size_t len)
     bool have_nominal = false;
     uint16_t budget = 0;
     int first_day = 1;
+    SyncBreaks breaks = { false, 0, 0 };
     for (int i = 1, k = 0; k < t[0].size; k++) {
         const int key = i, val = i + 1;
         if (bl_jread_eq(text, &t[key], "schema")) {
@@ -53,6 +76,8 @@ void sync_rules_parse(SyncRules *r, const char *text, size_t len)
         } else if (bl_jread_eq(text, &t[key], "week_first_day")) {
             int64_t v;
             if (bl_jread_int(text, &t[val], &v) && v >= 0 && v <= 6) first_day = (int)v;
+        } else if (bl_jread_eq(text, &t[key], "breaks")) {
+            breaks = breaks_parse(text, t, n, val);
         }
         i = bl_jread_skip(t, n, val);
     }
@@ -63,6 +88,7 @@ void sync_rules_parse(SyncRules *r, const char *text, size_t len)
     memcpy(r->nominal, nominal, sizeof(nominal));
     r->week_budget_min = budget;
     r->week_first_day = first_day;
+    r->breaks = breaks;
 }
 
 // ---- the agent's record ----
@@ -122,7 +148,7 @@ static uint16_t min16(uint16_t a, uint16_t b)
     return a < b ? a : b;
 }
 
-void sync_rules_effective(const SyncRules *r, const SyncRulesInput *in, uint16_t out[7])
+void sync_rules_effective(const SyncRules *r, const SyncRulesInput *in, SyncBreaksState *breaks, uint16_t out[7])
 {
     for (int d = 0; d < 7; d++) out[d] = r->valid ? r->nominal[d] : SYNC_RULES_NOLIMIT;
     // The weekly budget lowers the days it has to.
@@ -146,6 +172,19 @@ void sync_rules_effective(const SyncRules *r, const SyncRulesInput *in, uint16_t
     // Whatever a rule does, the effective week stays at or below the nominal one.
     if (r->valid)
         for (int d = 0; d < 7; d++) out[d] = min16(out[d], r->nominal[d]);
+    // The pauses: today's limit becomes the end of the block in progress, when
+    // that is below the limit the other rules leave. Else they forget their block.
+    const bool breaks_on = r->valid && r->active && r->breaks.enabled && in->breaks_ok && in->spent_ok &&
+                           in->weekday >= 0 && in->weekday < 7 && in->at_s != 0;
+    if (!breaks_on) {
+        if (breaks) sync_breaks_reset(breaks);
+        return;
+    }
+    if (!breaks) return;
+    const uint16_t today = out[in->weekday];
+    const SyncBreaksStep step = sync_breaks_step(
+        breaks, &r->breaks, today == SYNC_RULES_NOLIMIT ? SYNC_BREAKS_DAY_MIN : today, in->spent_s, in->at_s);
+    if (step.rule) out[in->weekday] = min16(out[in->weekday], (uint16_t)step.limit_min);
 }
 
 void sync_rules_plan(const SyncRules *r, const SyncRulesState *state, const uint16_t console[7], bool console_ok,

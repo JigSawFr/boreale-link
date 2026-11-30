@@ -1449,6 +1449,7 @@ static void checks_thread(void *arg)
 #endif
 static SyncRules      g_rules;
 static SyncRulesState g_rules_state;
+static SyncBreaksState g_breaks;      // the pauses' block in progress (memory only)
 static bool           g_rules_state_read;
 static uint64_t       g_rules_at;
 static char           g_rules_last[32];   // the last failure logged, not said again every minute
@@ -1540,8 +1541,22 @@ static void rules_tick(uint64_t now, bool app_session)
         }
         in.console = console_ok ? pt.day_min : NULL;
     }
+    // The pauses need the console only warning at the limit, with its alarm on
+    // (1458): else it would stop the game at each pause, or say nothing. The
+    // user clock, which keeps going while the console sleeps, tells a pause.
+    in.breaks_ok = console_ok && pt.alarm_only && pt.alarm_disabled_valid && !pt.alarm_disabled;
+    if (in.breaks_ok) {
+        u64 posix = 0;
+        LocalTime lt;
+        if (time_local_now(&posix, &lt)) in.at_s = posix;
+    }
     uint16_t effective[7];
-    sync_rules_effective(&g_rules, &in, effective);
+    sync_rules_effective(&g_rules, &in, &g_breaks, effective);
+    if (g_breaks.last_event != SyncBreaksEvent_None && in.breaks_ok) {
+        const SyncBreaksEvent ev = g_breaks.last_event;
+        g_breaks.last_event = SyncBreaksEvent_None;
+        slog("breaks: %s", ev == SyncBreaksEvent_Paused ? "paused" : ev == SyncBreaksEvent_Continued ? "continued" : "new day", NULL);
+    }
     SyncRulesPlan plan;
     sync_rules_plan(&g_rules, &g_rules_state, pt.day_min, console_ok, effective, &plan);
     if (!plan.write) return;

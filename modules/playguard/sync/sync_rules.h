@@ -5,9 +5,9 @@
 // weekday, so a rule can only act by writing that limit at the right time;
 // what is written is the *effective* week.
 //
-// What this file does is the part every rule shares, with the rules that add
-// their own to sync_rules_effective() (the weekly budget, sync_week.h; breaks
-// are to come):
+// What this file does is the part every rule shares; each rule adds its own
+// to sync_rules_effective() (the pauses, sync_breaks.h; the weekly budget,
+// sync_week.h):
 //
 //   - rules.json read with the `schema` rule (docs/contributing/formats.md of
 //     PlayGuard): a missing, malformed or newer file is "no rules", never an
@@ -34,6 +34,8 @@
 //   week_budget_min: the weekly play budget, minutes 1..10080; 0 or absent: none.
 //   week_first_day:  the day the week begins on (0 = Sunday), 1 (Monday) when
 //                    absent; PlayGuard writes the one the parent chose.
+//   breaks:  {"interval":30,"pause":5}, minutes both (sync_breaks.h); absent
+//            or unusable is off.
 // Copyright (C) 2026 JigSawFr.  GPLv3-or-later (see LICENSE).
 #pragma once
 
@@ -43,6 +45,7 @@
 
 #include "bl_kv.h"
 #include "sync_week.h"
+#include "sync_breaks.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -64,6 +67,7 @@ typedef struct {
     uint16_t nominal[7];   // Sunday first, SYNC_RULES_NOLIMIT for none
     uint16_t week_budget_min;   // 0: no weekly budget
     int      week_first_day;    // 0 = Sunday, 1 when not said
+    SyncBreaks breaks;     // the eye-care pauses; `enabled` false when absent or unusable
 } SyncRules;
 
 void sync_rules_clear(SyncRules *r);
@@ -99,11 +103,19 @@ typedef struct {
     bool        journal_ok;
     uint32_t    journal_s[SYNC_WEEK_JOURNAL_DAYS];
     const uint16_t *console;
+    // The pauses need the day's alarm to be the end-of-time message in warning
+    // mode (the console would else stop the game at each pause, or say
+    // nothing), and a clock that sleep does not stop: the user clock, POSIX
+    // seconds, 0 when unknown.
+    bool        breaks_ok;
+    uint64_t    at_s;
 } SyncRulesInput;
 
 // The effective week: the nominal one lowered by the rules, never above it.
-// Without a rule that applies, the nominal week itself.
-void sync_rules_effective(const SyncRules *r, const SyncRulesInput *in, uint16_t out[7]);
+// The pauses lower today's limit to the end of the block in progress (`breaks`
+// holds what they remember between two calls, in memory; it is reset while
+// they cannot apply). `breaks` may be NULL: no pauses.
+void sync_rules_effective(const SyncRules *r, const SyncRulesInput *in, SyncBreaksState *breaks, uint16_t out[7]);
 
 typedef struct {
     bool     write;       // something is to be written
