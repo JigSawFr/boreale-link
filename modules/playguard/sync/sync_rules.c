@@ -10,6 +10,7 @@
 void sync_rules_clear(SyncRules *r)
 {
     memset(r, 0, sizeof(*r));
+    r->week_first_day = 1;
 }
 
 static bool limit_from_wire(int64_t v, uint16_t *out)
@@ -29,6 +30,8 @@ void sync_rules_parse(SyncRules *r, const char *text, size_t len)
     bool active = true, have_active = false;
     uint16_t nominal[7];
     bool have_nominal = false;
+    uint16_t budget = 0;
+    int first_day = 1;
     for (int i = 1, k = 0; k < t[0].size; k++) {
         const int key = i, val = i + 1;
         if (bl_jread_eq(text, &t[key], "schema")) {
@@ -42,6 +45,14 @@ void sync_rules_parse(SyncRules *r, const char *text, size_t len)
                 if (!bl_jread_int(text, &t[val + 1 + d], &v) || !limit_from_wire(v, &nominal[d])) return;
             }
             have_nominal = true;
+        } else if (bl_jread_eq(text, &t[key], "week_budget_min")) {
+            int64_t v;
+            // Not a whole number, or not above 0: no budget.
+            if (bl_jread_int(text, &t[val], &v) && v > 0)
+                budget = (uint16_t)(v > SYNC_WEEK_BUDGET_MAX ? SYNC_WEEK_BUDGET_MAX : v);
+        } else if (bl_jread_eq(text, &t[key], "week_first_day")) {
+            int64_t v;
+            if (bl_jread_int(text, &t[val], &v) && v >= 0 && v <= 6) first_day = (int)v;
         }
         i = bl_jread_skip(t, n, val);
     }
@@ -50,6 +61,8 @@ void sync_rules_parse(SyncRules *r, const char *text, size_t len)
     r->valid = true;
     r->active = have_active ? active : true;
     memcpy(r->nominal, nominal, sizeof(nominal));
+    r->week_budget_min = budget;
+    r->week_first_day = first_day;
 }
 
 // ---- the agent's record ----
@@ -111,8 +124,25 @@ static uint16_t min16(uint16_t a, uint16_t b)
 
 void sync_rules_effective(const SyncRules *r, const SyncRulesInput *in, uint16_t out[7])
 {
-    (void)in;   // the rules to come (a weekly budget, breaks) read the day here
     for (int d = 0; d < 7; d++) out[d] = r->valid ? r->nominal[d] : SYNC_RULES_NOLIMIT;
+    // The weekly budget lowers the days it has to.
+    if (r->valid && r->active && r->week_budget_min) {
+        SyncWeekInput w;
+        memset(&w, 0, sizeof(w));
+        w.budget_min = r->week_budget_min;
+        w.nominal = r->nominal;
+        w.first_day = r->week_first_day;
+        w.today = in->date;
+        w.spent_ok = in->spent_ok;
+        w.spent_s = in->spent_s;
+        w.ledger = in->ledger;
+        w.journal_ok = in->journal_ok;
+        memcpy(w.journal_s, in->journal_s, sizeof(w.journal_s));
+        w.console = in->console;
+        SyncWeekPlan p;
+        sync_week_plan(&w, &p);
+        if (p.active) memcpy(out, p.effective, sizeof(p.effective));
+    }
     // Whatever a rule does, the effective week stays at or below the nominal one.
     if (r->valid)
         for (int d = 0; d < 7; d++) out[d] = min16(out[d], r->nominal[d]);

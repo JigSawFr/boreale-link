@@ -19,6 +19,17 @@ static SyncRules parse(const char *text)
     return r;
 }
 
+static SyncRulesInput input(int weekday, bool spent_ok, uint32_t spent_s, const char *date)
+{
+    SyncRulesInput in;
+    memset(&in, 0, sizeof(in));
+    in.weekday = weekday;
+    in.spent_ok = spent_ok;
+    in.spent_s = spent_s;
+    in.date = date;
+    return in;
+}
+
 static void test_parse(void)
 {
     SyncRules r = parse("{\"schema\":1,\"active\":true,\"nominal\":[60,60,60,60,60,90,1440],\"future\":{\"a\":[1,2]}}");
@@ -49,7 +60,7 @@ static void test_unusable(void)
 static void test_effective_not_above_nominal(void)
 {
     const SyncRules r = parse("{\"schema\":1,\"nominal\":[60,45,30,20,10,0,1440]}");
-    const SyncRulesInput in = { 2, true, 600, "2026-11-30" };
+    const SyncRulesInput in = input(2, true, 600, "2026-11-30");
     uint16_t eff[7];
     sync_rules_effective(&r, &in, eff);
     for (int d = 0; d < 7; d++) CHECK(eff[d] <= r.nominal[d]);
@@ -114,7 +125,7 @@ static void test_plan_off_restores_nominal(void)
     s.written[3] = 30;
     const uint16_t console[7] = { 60, 10, 15, 30, 60, 90, 60 };   // Tuesday: someone's; Friday above: the parent's
     uint16_t eff[7];
-    const SyncRulesInput in = { 1, false, 0, "" };
+    const SyncRulesInput in = input(1, false, 0, "");
     sync_rules_effective(&off, &in, eff);
     SyncRulesPlan p = plan(&off, &s, console, true, eff);
     CHECK(p.write && p.mask == ((1u << 1) | (1u << 3)) && p.days[1] == 60 && p.days[3] == 60);
@@ -190,6 +201,114 @@ static void test_state_newer_schema(void)
     CHECK(!sync_rules_state_may_write(&s) && sync_rules_state_write(&s, out, sizeof(out)) == 0);   // never written over
 }
 
+static void test_budget_keys(void)
+{
+    SyncRules r = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60],\"week_budget_min\":300,\"week_first_day\":0,\"x\":1}");
+    CHECK(r.valid && r.week_budget_min == 300 && r.week_first_day == 0);
+    r = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60]}");   // PlayGuard writes none without a budget
+    CHECK(r.valid && r.week_budget_min == 0 && r.week_first_day == 1);
+    r = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60],\"week_budget_min\":99999,\"week_first_day\":7}");
+    CHECK(r.week_budget_min == SYNC_WEEK_BUDGET_MAX && r.week_first_day == 1);   // clamped; not a day: Monday
+    r = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60],\"week_budget_min\":\"300\",\"week_first_day\":\"0\"}");
+    CHECK(r.valid && r.week_budget_min == 0 && r.week_first_day == 1);   // wrong type: skipped
+    r = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60],\"week_budget_min\":-5}");
+    CHECK(r.valid && r.week_budget_min == 0);
+}
+
+static void ledger_of(SyncWeekLedger *l, const char *text)
+{
+    sync_week_ledger_parse(l, text, strlen(text));
+}
+
+// The agent's days, minute by minute where it matters: the budget acts through
+// the same plan as every rule, writes once in the morning, and puts the week
+// back when it is switched off or a new week begins.
+static void test_budget_through_the_plan(void)
+{
+    const SyncRules r = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60],\"week_budget_min\":150}");
+    SyncRulesState s;
+    sync_rules_state_clear(&s);
+    SyncWeekLedger l;
+    ledger_of(&l, "");
+    uint16_t console[7] = { 60, 60, 60, 60, 60, 60, 60 };
+    uint16_t eff[7];
+    SyncRulesInput in = input(1, true, 0, "2026-11-30");   // Monday morning
+    in.ledger = &l;
+    in.console = console;
+    sync_rules_effective(&r, &in, eff);
+    SyncRulesPlan p = plan(&r, &s, console, true, eff);
+    CHECK(!p.write);   // 150 min cover Monday at 60: nothing to lower yet
+
+    // Monday and Tuesday played: Wednesday has 30 min, Thursday on too.
+    ledger_of(&l, "2026-11-30=3600\n");
+    in.date = "2026-12-01";
+    in.spent_s = 3600;
+    sync_rules_effective(&r, &in, eff);
+    CHECK(eff[2] == 60 && eff[3] == 30 && eff[0] == 30);   // Tuesday: 60; to come: 150 - 120
+    p = plan(&r, &s, console, true, eff);
+    CHECK(p.write && p.mask == ((1u << 3) | (1u << 4) | (1u << 5) | (1u << 6) | (1u << 0)) && p.days[3] == 30);
+    CHECK(!strcmp(p.why, "lower"));
+    sync_rules_wrote(&s, &r, &p);
+    CHECK(s.written[3] == 30 && s.written[2] == NO);
+    for (int d = 0; d < 7; d++)
+        if (p.mask & (1u << d)) console[d] = p.days[d];
+
+    // Same minute again: nothing more to write.
+    in.console = console;
+    sync_rules_effective(&r, &in, eff);
+    CHECK(!plan(&r, &s, console, true, eff).write);
+
+    // Wednesday: 20 min played of the 30; Thursday on is 10 min. A fall of 20 min is a step.
+    ledger_of(&l, "2026-11-30=3600\n2026-12-01=3600\n");
+    in.date = "2026-12-02";
+    in.spent_s = 1200;
+    sync_rules_effective(&r, &in, eff);
+    CHECK(eff[3] == 30 && eff[4] == 10);
+    p = plan(&r, &s, console, true, eff);
+    CHECK(p.write && p.days[4] == 10 && !(p.mask & (1u << 3)));
+
+    // The budget is taken off the file: what the agent lowered goes back.
+    const SyncRules none = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60]}");
+    in.date = "2026-12-02";
+    sync_rules_effective(&none, &in, eff);
+    for (int d = 0; d < 7; d++) CHECK(eff[d] == 60);
+    p = plan(&none, &s, console, true, eff);
+    CHECK(p.write && p.days[3] == 60 && !strcmp(p.why, "raise"));
+
+    // The rules are off (active:false): the budget stands aside too.
+    const SyncRules off = parse("{\"schema\":1,\"active\":false,\"nominal\":[60,60,60,60,60,60,60],\"week_budget_min\":150}");
+    sync_rules_effective(&off, &in, eff);
+    for (int d = 0; d < 7; d++) CHECK(eff[d] == 60);
+    p = plan(&off, &s, console, true, eff);
+    CHECK(p.write && !strcmp(p.why, "restore"));
+
+    // A new week: the next Monday, the days the agent lowered come back (min(N, B)).
+    in.date = "2026-12-07";
+    in.spent_ok = false;
+    sync_rules_effective(&r, &in, eff);
+    for (int d = 0; d < 7; d++) CHECK(eff[d] == 60);
+    p = plan(&r, &s, console, true, eff);
+    CHECK(p.write && p.days[3] == 60 && !strcmp(p.why, "raise"));
+}
+
+static void test_budget_without_date_or_clock(void)
+{
+    const SyncRules r = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60],\"week_budget_min\":150}");
+    SyncWeekLedger l;
+    ledger_of(&l, "");
+    uint16_t eff[7];
+    SyncRulesInput in = input(-1, false, 0, "");   // the clock is not known, nothing seen: the nominal week
+    in.ledger = &l;
+    sync_rules_effective(&r, &in, eff);
+    for (int d = 0; d < 7; d++) CHECK(eff[d] == 60);
+    // The effective week is never above the nominal one, whatever is given.
+    in.date = "2026-12-02";
+    in.spent_ok = true;
+    in.spent_s = 99999;
+    sync_rules_effective(&r, &in, eff);
+    for (int d = 0; d < 7; d++) CHECK(eff[d] <= r.nominal[d]);
+}
+
 int main(void)
 {
     test_parse();
@@ -202,5 +321,8 @@ int main(void)
     test_wrote_keeps_what_it_lowered();
     test_state_round_trip();
     test_state_newer_schema();
+    test_budget_keys();
+    test_budget_through_the_plan();
+    test_budget_without_date_or_clock();
     return CHECK_DONE("rules: assertions passed");
 }

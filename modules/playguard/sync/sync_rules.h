@@ -5,8 +5,9 @@
 // weekday, so a rule can only act by writing that limit at the right time;
 // what is written is the *effective* week.
 //
-// What this file does is the part every rule shares, without any rule yet (a
-// weekly budget, breaks: they add their own to sync_rules_effective()):
+// What this file does is the part every rule shares, with the rules that add
+// their own to sync_rules_effective() (the weekly budget, sync_week.h; breaks
+// are to come):
 //
 //   - rules.json read with the `schema` rule (docs/contributing/formats.md of
 //     PlayGuard): a missing, malformed or newer file is "no rules", never an
@@ -30,6 +31,9 @@
 //     {"schema":1,"active":true,"nominal":[60,60,60,60,60,60,1440]}
 //   nominal: seven limits, Sunday first, minutes 0..1440, 1440 = no limit.
 //   active:  false puts the nominal week back (the rules are off).
+//   week_budget_min: the weekly play budget, minutes 1..10080; 0 or absent: none.
+//   week_first_day:  the day the week begins on (0 = Sunday), 1 (Monday) when
+//                    absent; PlayGuard writes the one the parent chose.
 // Copyright (C) 2026 JigSawFr.  GPLv3-or-later (see LICENSE).
 #pragma once
 
@@ -38,6 +42,7 @@
 #include <stdint.h>
 
 #include "bl_kv.h"
+#include "sync_week.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -57,6 +62,8 @@ typedef struct {
     bool     valid;        // a readable schema-1 file with its seven limits
     bool     active;       // the rules apply (false: they were switched off)
     uint16_t nominal[7];   // Sunday first, SYNC_RULES_NOLIMIT for none
+    uint16_t week_budget_min;   // 0: no weekly budget
+    int      week_first_day;    // 0 = Sunday, 1 when not said
 } SyncRules;
 
 void sync_rules_clear(SyncRules *r);
@@ -79,15 +86,23 @@ size_t sync_rules_state_write(const SyncRulesState *s, char *out, size_t cap);
 
 // What the rules see of the day. `spent_s`: today's play time as the console
 // counts it (1952), when `spent_ok`. `weekday`: 0 = Sunday, -1 not known.
+// The rest is for the weekly budget (all optional): the agent's day ledger,
+// the play log's seconds per day (k days back, today first) and the limits
+// the console holds now, so that a day to come is not rewritten for a few
+// minutes.
 typedef struct {
     int         weekday;
     bool        spent_ok;
     uint32_t    spent_s;
     const char *date;      // "YYYY-MM-DD" or ""
+    const SyncWeekLedger *ledger;
+    bool        journal_ok;
+    uint32_t    journal_s[SYNC_WEEK_JOURNAL_DAYS];
+    const uint16_t *console;
 } SyncRulesInput;
 
 // The effective week: the nominal one lowered by the rules, never above it.
-// Without a rule kind yet, the nominal week itself.
+// Without a rule that applies, the nominal week itself.
 void sync_rules_effective(const SyncRules *r, const SyncRulesInput *in, uint16_t out[7]);
 
 typedef struct {

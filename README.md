@@ -39,6 +39,7 @@ of them; this code comes from its `source/link/`.
 | `source/bl_app.{h,c}` | `sd:/config/boreale/apps/<module>.conf`, the registry of the Boréale homebrews installed: each writes its own file when it starts (name, version, `.nro`, icon, releases, `publish`). The file is also what unlocks the homebrew's module in the agent (`bl_app_unlocks()`). |
 | `agent/` | The shared agent sysmodule: the remote link's background process (`bl:link` relay, `pg:agent`), built with boreale-kit's `source/core` next to this library (from an app, or by this repository's CI and releases at `agent/KIT_REF`); a release carries `boreale-link.zip` and its manifest. See `agent/README.md`. |
 | `modules/playguard/sync/sync_rules.{h,c}` | The play timer's local rules, applied by the agent without the remote link: `nand/<system>/rules.json` (the week the parent set), the effective week never above it, what to write and what the agent last wrote (`rules_state.txt`). Pure, host-tested (`tests/rules`); the agent reads and writes the console around it. |
+| `modules/playguard/sync/sync_week.{h,c}` | The weekly play budget's rule: local dates, the day ledger (`week_ledger.txt`, `schema` 1) and the week to hold from the budget, what was played and the days to come. Pure, host-tested (`tests/week`); used by `sync_rules`. |
 | `modules/playguard/` | PlayGuard's module of the agent, and the C service layer PlayGuard's app shares with it: `core/` (parental controls, play time and log, recovery marker), `sync/` (the remote link's documents, orders and discovery), `util/` (the play log). Not part of the library: only an app that carries PlayGuard's module builds it. |
 
 ## Using it
@@ -219,7 +220,7 @@ make test          # the host tests, with the address and undefined-behaviour sa
 the `key=value` reader with its schema and round trip; `tests/link_conf` the
 shared broker settings; `tests/app` the registry's files; `tests/cache` the
 shared cache of icons and names; `tests/prefs` the shared look;
-`tests/updates` the update check's file; `tests/latest` the agent's readings (file, version of a tag, a redirect and switchbrew's table, read in pieces); `tests/agent_conf` its settings; `tests/rules` the play timer's local rules (`rules.json`, the week to write, the agent's record); `tests/http` the GET over a scripted stream (a head of several KB, a redirect, the body in pieces, failures); `tests/ntp` the SNTP packet's checks; `tests/notices` the JSON reader and
+`tests/updates` the update check's file; `tests/latest` the agent's readings (file, version of a tag, a redirect and switchbrew's table, read in pieces); `tests/agent_conf` its settings; `tests/rules` the play timer's local rules (`rules.json`, the week to write, the agent's record); `tests/week` the weekly budget (dates, the day ledger, the week to hold); `tests/http` the GET over a scripted stream (a head of several KB, a redirect, the body in pieces, failures); `tests/ntp` the SNTP packet's checks; `tests/notices` the JSON reader and
 the shared bell's files; `tests/relay` the relay's module and topic rules and its
 queue of orders; `tests/session` runs the session against a fake
 broker kept in memory, with a scripted clock. CI runs them under gcc and
