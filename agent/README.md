@@ -74,7 +74,15 @@ boreale-kit's `tests/sysmodule_flow/`).
   the alarm starts one there. They apply only while the console warns without
   suspending the game and its end-of-time alarm is on (1458), and only to
   today; else the nominal week is back. The block is kept in memory: an agent
-  that restarts begins one where the play time is. With no broker set, the
+  that restarts begins one where the play time is. The pauses are also set
+  from Home Assistant: the numbers *Break interval* (`break_interval`, minutes,
+  0 turns them off) and *Break length* (`break_pause`, the length needs them
+  on, and shorter than the interval) rewrite `breaks` in `rules.json`, every
+  other key kept, when the file exists and is readable (else `no_rules`) and
+  PlayGuard is not open (it then takes the order). The state tells them
+  (`breaks`: `interval_min`, `pause_min`, `next_ts`, null when not known), and
+  the *Next break* sensor is the time the block in progress ends, while
+  someone plays and the pause is armed. With no broker set, the
   agent runs the rules and nothing else.
 - Changes nothing when PlayGuard was in read-only mode, or when the firmware
   is not the one PlayGuard last ran on (a system update PlayGuard has not

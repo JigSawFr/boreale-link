@@ -143,6 +143,36 @@ static void test_day_end_clamp(void)
     CHECK(t.rule && t.alarm_s == 1800);
 }
 
+static void test_next_pause(void)
+{
+    SyncBreaksState st;
+    sync_breaks_reset(&st);
+    uint64_t at = 0;
+    CHECK(!sync_breaks_next(&st, &at));                       // nothing read yet
+    sync_breaks_step(&st, &B, 1440, 600, 10000);              // the first reading: nobody known to play
+    CHECK(!sync_breaks_next(&st, &at));
+    sync_breaks_step(&st, &B, 1440, 660, 10060);              // played 60 s: the alarm is at 600 + 1800 = 2400
+    CHECK(sync_breaks_next(&st, &at));
+    CHECK(at == 10060 + (2400 - 660));
+    sync_breaks_step(&st, &B, 1440, 660, 10120);              // the play time stood still: unknown
+    CHECK(!sync_breaks_next(&st, &at));
+    sync_breaks_step(&st, &B, 1440, 720, 10180);
+    CHECK(sync_breaks_next(&st, &at));
+    CHECK(at == 10180 + (2400 - 720));
+    // The day's limit comes first: no pause is armed, so none is due.
+    sync_breaks_reset(&st);
+    sync_breaks_step(&st, &B, 40, 600, 20000);
+    sync_breaks_step(&st, &B, 40, 660, 20060);
+    CHECK(!sync_breaks_next(&st, &at));
+    // A new day starts again.
+    sync_breaks_reset(&st);
+    sync_breaks_step(&st, &B, 1440, 3000, 30000);
+    sync_breaks_step(&st, &B, 1440, 3060, 30060);
+    CHECK(sync_breaks_next(&st, &at));
+    sync_breaks_step(&st, &B, 1440, 10, 90000);
+    CHECK(!sync_breaks_next(&st, &at));
+}
+
 int main(void)
 {
     test_valid();
@@ -155,5 +185,6 @@ int main(void)
     test_new_day();
     test_clock_never_goes_back();
     test_day_end_clamp();
+    test_next_pause();
     return CHECK_DONE("breaks: assertions passed");
 }

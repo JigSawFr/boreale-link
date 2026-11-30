@@ -55,6 +55,9 @@ typedef struct {
     uint32_t idle_s;      // time the play time has not moved
     bool     rested;      // the pause was counted for this stretch of idleness
     SyncBreaksEvent last_event;   // what the last reading found, for the log
+    bool     moving;      // the play time moved since the reading before (someone is playing)
+    bool     rule;        // the block's alarm is below the day's limit (the pause is armed)
+    uint32_t alarm_s;     // A, the end of the block, at the last reading
 } SyncBreaksState;
 
 typedef struct {
@@ -65,6 +68,12 @@ typedef struct {
 } SyncBreaksStep;
 
 void sync_breaks_reset(SyncBreaksState *st);
+
+// The next pause, for the state document (`breaks.next_ts`): the clock reading
+// (`at_s`, as given to sync_breaks_step) at which the block in progress ends,
+// while the pause is armed and the play time is moving. false: not known (no
+// block, nobody playing, the day's limit comes first, or the alarm passed).
+bool sync_breaks_next(const SyncBreaksState *st, uint64_t *at_s);
 
 // One reading. `limit_min` is the day's effective limit E in minutes (1440 or
 // more: none). `b` must be valid and enabled. `at_s` is a clock in seconds

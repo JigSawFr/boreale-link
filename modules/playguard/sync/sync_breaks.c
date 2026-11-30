@@ -56,9 +56,11 @@ SyncBreaksStep sync_breaks_step(SyncBreaksState *st, const SyncBreaks *b, uint32
         // The play time went back: a new day.
         begin_block(st, played_s);
         st->rested = false;
+        st->moving = false;
         ev = SyncBreaksEvent_NewDay;
     } else {
         const uint64_t dt = at_s > st->last_at_s ? at_s - st->last_at_s : 0;
+        st->moving = played_s != st->last_s;
         if (played_s == st->last_s) {
             const uint64_t idle = (uint64_t)st->idle_s + dt;
             st->idle_s = idle > UINT32_MAX ? UINT32_MAX : (uint32_t)idle;
@@ -84,5 +86,15 @@ SyncBreaksStep sync_breaks_step(SyncBreaksState *st, const SyncBreaks *b, uint32
     st->last_s = played_s;
     st->last_at_s = at_s;
     st->last_event = ev;
-    return make(st, b, limit_min, ev);
+    const SyncBreaksStep step = make(st, b, limit_min, ev);
+    st->rule = step.rule;
+    st->alarm_s = step.alarm_s;
+    return step;
+}
+
+bool sync_breaks_next(const SyncBreaksState *st, uint64_t *at_s)
+{
+    if (!st->started || !st->rule || !st->moving || st->alarm_s < st->last_s) return false;
+    *at_s = st->last_at_s + (st->alarm_s - st->last_s);
+    return true;
 }

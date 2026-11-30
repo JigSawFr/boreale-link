@@ -14,6 +14,8 @@
 #define E_BINARY "\"pl_on\":\"True\",\"pl_off\":\"False\""
 #define E_SWITCH "\"stat_on\":\"True\",\"stat_off\":\"False\",\"pl_on\":\"ON\",\"pl_off\":\"OFF\""
 #define E_LIMIT "\"min\":0,\"max\":1440,\"step\":5,\"mode\":\"box\"," E_MINUTES ",\"ent_cat\":\"config\""
+// The pauses (rules.json's breaks, sync_breaks.h): the interval 0 is "no pauses".
+#define E_BREAK(min, max) "\"min\":" #min ",\"max\":" #max ",\"step\":1,\"mode\":\"box\"," E_MINUTES ",\"ent_cat\":\"config\""
 #define E_DIAG "\"ent_cat\":\"diagnostic\""
 #define E_CONFIG "\"ent_cat\":\"config\""
 // Off until turned on on the device page: what few dashboards need.
@@ -88,6 +90,17 @@ static const SyncEntity ENTITIES[] = {
       "\"ic\":\"mdi:weather-sunset-up\"," E_CONFIG, D_STATE },
     { "bedtime_enabled", "switch", SyncWrite_Timer, "Bedtime alarm", "{{ value_json.timer.bedtime.enabled }}",
       E_SWITCH ",\"ic\":\"mdi:bed-clock\"," E_CONFIG, D_STATE },
+
+    // The eye-care pauses (PlayGuard#528): the interval between two (0: none) and
+    // the length of a pause, kept in rules.json and applied by the agent, and
+    // when the next one is due (while someone plays and the pause is armed).
+    { "break_interval", "number", SyncWrite_Timer, "Break interval", "{{ value_json.breaks.interval_min }}",
+      E_BREAK(0, 240) ",\"ic\":\"mdi:eye-outline\"", D_STATE },
+    { "break_pause", "number", SyncWrite_Timer, "Break length", "{{ value_json.breaks.pause_min }}",
+      E_BREAK(1, 60) ",\"ic\":\"mdi:coffee-outline\"", D_STATE },
+    { "next_break", "sensor", SyncWrite_None, "Next break",
+      "{{ as_datetime(value_json.breaks.next_ts) if value_json.breaks.next_ts else None }}",
+      "\"dev_cla\":\"timestamp\",\"ic\":\"mdi:eye-refresh-outline\"", D_STATE },
 
     // switches
     { "console_lock", "switch", SyncWrite_Timer, "Block all games", "{{ value_json.timer.console_locked }}",

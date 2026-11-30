@@ -56,6 +56,8 @@ extern "C" {
 #define SYNC_RULES_NOLIMIT      0xFFFFu
 #define SYNC_RULES_WIRE_NOLIMIT 1440
 #define SYNC_RULES_KEPT_MAX     128
+// The most rules.json is rewritten to (the agent's text buffer holds what it reads).
+#define SYNC_RULES_FILE_MAX     1024
 
 typedef struct {
     bool     valid;        // a readable schema-1 file with its seven limits
@@ -67,6 +69,14 @@ typedef struct {
 void sync_rules_clear(SyncRules *r);
 // The whole file. Anything unusable leaves `valid` false.
 void sync_rules_parse(SyncRules *r, const char *text, size_t len);
+
+// rules.json with its `breaks` set to `b` (NULL, or not enabled: the key
+// removed), every other key kept as written, a newer version's too. Only a
+// file sync_rules_parse reads as valid is rewritten; false (nothing written to
+// `out`) for any other, or when `cap` is too small. The pauses are the one
+// part of rules.json the agent writes (an order from Home Assistant); the
+// week is PlayGuard's.
+bool sync_rules_set_breaks(const char *text, size_t len, const SyncBreaks *b, char *out, size_t cap, size_t *n);
 
 // What the agent last wrote, per day, SYNC_RULES_NOLIMIT-free: a day it has
 // not written is SYNC_RULES_NONE.

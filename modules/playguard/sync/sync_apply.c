@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "sync_breaks.h"
 #include "sync_conf.h"
 
 #define NOLIMIT 0xFFFFu
@@ -206,6 +207,19 @@ SyncReason sync_apply_parse(const char *entity, const char *payload, size_t len,
         memcpy(out->profile, s, n + 1);
         return SyncReason_None;
     }
+    // Whole minutes; the interval's 0 is "no pauses". The pause shorter than
+    // the interval is the host's to check: it knows both.
+    if (!strcmp(entity, "break_interval") || !strcmp(entity, "break_pause")) {
+        const bool interval = entity[6] == 'i';
+        out->kind = interval ? SyncIntent_BreakInterval : SyncIntent_BreakPause;
+        uint32_t v = 0;
+        if (!bl_parse_uint(s, 0, 0xFFFFFFFFu, &v)) return SyncReason_Invalid;
+        if (interval ? (v != 0 && (v < SYNC_BREAKS_MIN_INTERVAL || v > SYNC_BREAKS_MAX_INTERVAL))
+                     : (v < SYNC_BREAKS_MIN_PAUSE || v > SYNC_BREAKS_MAX_PAUSE))
+            return SyncReason_OutOfRange;
+        out->minutes = (uint16_t)v;
+        return SyncReason_None;
+    }
     if (!strcmp(entity, "restriction_level")) {
         out->kind = SyncIntent_Level;
         static const char *const names[5] = { "none", "custom", "young_child", "child", "teen" };
@@ -266,6 +280,8 @@ bool sync_intent_needs_timer_writes(SyncIntentKind kind)
     case SyncIntent_Bedtime:
     case SyncIntent_BedtimeEnd:
     case SyncIntent_Profile:
+    case SyncIntent_BreakInterval:
+    case SyncIntent_BreakPause:
         return true;
     default:
         return false;
@@ -276,6 +292,11 @@ bool sync_intent_on_console(SyncIntentKind kind)
 {
     return kind != SyncIntent_None && kind != SyncIntent_SyncNow && kind != SyncIntent_ExportReport &&
            kind != SyncIntent_Discovery;
+}
+
+bool sync_intent_is_breaks(SyncIntentKind kind)
+{
+    return kind == SyncIntent_BreakInterval || kind == SyncIntent_BreakPause;
 }
 
 bool sync_intent_harmless(SyncIntentKind kind)
@@ -304,6 +325,8 @@ const char *sync_reason_name(SyncReason r)
         case SyncReason_BedtimeOff: return "bedtime_off";
         case SyncReason_PctlError: return "pctl_error";
         case SyncReason_Waiting: return "waiting_for_confirmation";
+        case SyncReason_BreaksOff: return "breaks_off";
+        case SyncReason_NoRules: return "no_rules";
         case SyncReason_Busy: return "busy";
     }
     return "unknown";
