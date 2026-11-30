@@ -335,6 +335,13 @@ static BlLatest      g_latest;
 static bool          g_checks_on;
 
 static char     g_text[0x4000];          // files read
+// The local rules (rules_tick, further down); the state tells the pauses.
+static SyncRules      g_rules;
+static SyncRulesState g_rules_state;
+static SyncBreaksState g_breaks;      // the pauses' block in progress (memory only)
+static bool           g_rules_state_read;
+static uint64_t       g_rules_at;
+static char           g_rules_last[32];   // the last failure logged, not said again every minute
 static char     g_doc[AGENT_DOC_LARGE];  // documents taken from the shared state
 static char     g_activity[AGENT_DOC_STATE];
 static size_t   g_activity_len;
@@ -627,6 +634,17 @@ static size_t own_state(char *out, size_t cap)
     s.spent_ok = R_SUCCEEDED(sample.session_rc) && R_SUCCEEDED(sample.spent_rc);
     s.spent_ns = sample.spent_ns;
     s.records = &g_records;
+    // The pauses, as rules.json (read every minute by rules_tick) says them.
+    static SyncBreaksView breaks_view;
+    memset(&breaks_view, 0, sizeof(breaks_view));
+    if (g_rules.valid) {
+        breaks_view.enabled = g_rules.breaks.enabled;
+        breaks_view.interval_min = g_rules.breaks.interval_min;
+        breaks_view.pause_min = g_rules.breaks.pause_min;
+        uint64_t next = 0;
+        if (g_rules.active && g_rules.breaks.enabled && sync_breaks_next(&g_breaks, &next)) breaks_view.next_ts = next;
+        s.breaks = &breaks_view;
+    }
     s.activity_ok = g_activity_ok;
     s.activity_s = g_activity_s;
     // What is in front, from the newest events (the totals above are read
@@ -785,8 +803,14 @@ static void exec_with(const SyncIntent *in, bool timer_writes, SyncOutcome *out)
     if (out->records_changed) save_records();
 }
 
+static void exec_breaks(const SyncIntent *in, SyncOutcome *out);
+
 static void exec_order(const SyncIntent *in, const char *entity, const char *payload, SyncOutcome *out)
 {
+    if (sync_intent_is_breaks(in->kind)) {   // rules.json, not the console: nothing for the history either
+        exec_breaks(in, out);
+        return;
+    }
     exec_with(in, g_conf.remote_timer_writes, out);
     if (out->applied && out->changed) append_event(entity, payload, out);
 }
@@ -1447,12 +1471,6 @@ static void checks_thread(void *arg)
 #if PT_DAY_NOLIMIT != SYNC_RULES_NOLIMIT
 #error "sync_rules.h's no-limit value must be the console layer's"
 #endif
-static SyncRules      g_rules;
-static SyncRulesState g_rules_state;
-static SyncBreaksState g_breaks;      // the pauses' block in progress (memory only)
-static bool           g_rules_state_read;
-static uint64_t       g_rules_at;
-static char           g_rules_last[32];   // the last failure logged, not said again every minute
 static SyncWeekLedger g_ledger;           // the weekly budget's day ledger (week_ledger.txt)
 static bool           g_ledger_read;
 static bool           g_ledger_dirty;
@@ -1482,6 +1500,71 @@ static bool rules_owns_any(void)
     for (int d = 0; d < 7; d++)
         if (g_rules_state.written[d] != SYNC_RULES_NONE) return true;
     return false;
+}
+
+// An order for the pauses (break_interval, break_pause): rules.json's `breaks`
+// is rewritten, every other key as it was, and the next reading applies it.
+// Needs the file PlayGuard keeps (its week is not ours to invent) and, for the
+// length of a pause, the pauses on.
+static void exec_breaks(const SyncIntent *in, SyncOutcome *out)
+{
+    out->applied = false;
+    if (!RULES_JSON[0]) {
+        out->reason = SyncReason_NoRules;
+        return;
+    }
+    const size_t n = read_file(RULES_JSON, g_text, sizeof(g_text));
+    SyncRules r;
+    sync_rules_parse(&r, g_text, n);
+    if (!r.valid) {
+        out->reason = SyncReason_NoRules;
+        return;
+    }
+    SyncBreaks b = r.breaks;
+    if (in->kind == SyncIntent_BreakInterval) {
+        if (in->minutes == 0) {
+            b.enabled = false;
+        } else {
+            // Turned on with the usual 5 minutes (shorter when the interval is).
+            if (!b.enabled) b.pause_min = in->minutes > 5 ? 5 : in->minutes - 1;
+            b.interval_min = in->minutes;
+            b.enabled = true;
+        }
+    } else {
+        if (!b.enabled) {
+            out->reason = SyncReason_BreaksOff;
+            return;
+        }
+        b.pause_min = in->minutes;
+    }
+    if (b.enabled && !sync_breaks_valid(&b)) {   // a pause as long as the interval
+        out->reason = SyncReason_OutOfRange;
+        return;
+    }
+    static char text[SYNC_RULES_FILE_MAX];
+    size_t len = 0;
+    if (!sync_rules_set_breaks(g_text, n, &b, text, sizeof(text), &len)) {
+        out->reason = SyncReason_Busy;
+        return;
+    }
+    out->applied = true;
+    out->reason = SyncReason_None;
+    out->source = "remote_breaks";
+    const bool same = b.enabled == r.breaks.enabled && (!b.enabled || (b.interval_min == r.breaks.interval_min &&
+                                                                       b.pause_min == r.breaks.pause_min));
+    if (same) return;
+    if (!write_file(RULES_JSON, text, len)) {
+        out->applied = false;
+        out->reason = SyncReason_Busy;
+        return;
+    }
+    out->changed = true;
+    // What is armed starts again from the new setting, the state tells it now.
+    sync_rules_parse(&g_rules, text, len);
+    sync_breaks_reset(&g_breaks);
+    g_rules_at = 0;
+    sync_engine_state_changed(&g_engine);
+    slog("breaks: %s", b.enabled ? "set" : "off", NULL);
 }
 
 static void rules_tick(uint64_t now, bool app_session)

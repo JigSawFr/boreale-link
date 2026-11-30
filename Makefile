@@ -23,7 +23,8 @@ agent_conf_SRC := source/bl_kv.c source/bl_agent_conf.c tests/agent_conf/test.c
 rules_SRC   := source/bl_kv.c source/bl_jread.c modules/playguard/sync/sync_rules.c modules/playguard/sync/sync_breaks.c modules/playguard/sync/sync_week.c tests/rules/test.c
 breaks_SRC  := modules/playguard/sync/sync_breaks.c tests/breaks/test.c
 week_SRC    := source/bl_kv.c modules/playguard/sync/sync_week.c tests/week/test.c
-TESTS       := codec session link_conf app notices cache prefs updates relay latest http ntp agent_conf rules breaks week
+apply_SRC   := modules/playguard/sync/sync_apply.c modules/playguard/sync/sync_conf.c source/bl_kv.c source/bl_link_conf.c tests/apply/test.c
+TESTS       := codec session link_conf app notices cache prefs updates relay latest http ntp agent_conf rules breaks apply week
 
 .PHONY: test clean
 test: $(addprefix $(OUT)/,$(TESTS))
