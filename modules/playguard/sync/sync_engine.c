@@ -748,6 +748,7 @@ static void publish_due(SyncEngine *e)
     if (e->want_clear) {
         e->want_clear = false;
         clear_unpublished(e);
+        e->state_hash = 0;   // the broker lost the state document: the next one goes out even if unchanged
     }
     if (e->want_online && bl_session_announce(&e->session) >= 0) e->want_online = false;
     if (e->want_capabilities) {
