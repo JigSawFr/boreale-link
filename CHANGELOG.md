@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 (2026-12-01)
+
+### Features
+
+* **agent:** check the clock once a day by default ([#42](https://github.com/JigSawFr/boreale-link/pull/42))
+
 ## 0.1.0 (2026-11-30)
 
 First release.
