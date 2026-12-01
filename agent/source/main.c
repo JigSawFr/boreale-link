@@ -1257,8 +1257,8 @@ static void watchdog(void *arg)
 }
 
 // ---- the checks: the newest versions and the clocks ----
-// What the app used to read when it was opened, read here every few hours
-// (agent.conf, off by default): the newest Atmosphère, hekate, sys-patch and
+// What the app used to read when it was opened, read here every 12 h and 24 h
+// (agent.conf: the clock check on by default, the version check off): the newest Atmosphère, hekate, sys-patch and
 // Home Assistant integration from their release pages (the redirect of
 // releases/latest, no API call and so no rate limit), the newest firmware from
 // switchbrew's System_Versions table, and the console's clocks against a time
@@ -1414,7 +1414,7 @@ static void checks_conf(BlAgentConf *conf, uint64_t *mtime)
     *mtime = m;
     static char text[1024];
     const size_t n = m ? read_file(AGENT_CONF_PATH, text, sizeof(text)) : 0;
-    bl_agent_conf_parse(conf, text, n);   // absent: both off
+    bl_agent_conf_parse(conf, text, n);   // absent: the clock check on, the version check off
 }
 
 static uint64_t checks_retry_ms(unsigned fails)
