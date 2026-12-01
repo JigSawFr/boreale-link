@@ -1,0 +1,38 @@
+name: release-please
+
+# On every push to main, release-please keeps a "chore(main): release X.Y.Z"
+# pull request up to date (CHANGELOG.md) from the conventional commits.
+# Merging that PR creates the vX.Y.Z tag and the GitHub release; publishing
+# the release makes agent-release attach the agent to it. The homebrews take
+# this library as a submodule pinned on such a tag.
+on:
+  push:
+    branches: [ main ]
+  # Re-run by hand, e.g. after editing a merged PR's release notes.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      # A token of the release GitHub App, not GITHUB_TOKEN: the app is on the
+      # tag ruleset's bypass list (GITHUB_TOKEN cannot create the vX.Y.Z tag),
+      # and its pushes to the release PR and its published release trigger the
+      # other workflows (the required checks, agent-release). Without the app
+      # (not set up yet), nothing is released.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        if: vars.RELEASE_APP_ID != ''
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID || vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        if: vars.RELEASE_APP_ID != ''
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
