@@ -1,11 +1,13 @@
 // bl_agent_conf — the agent's own settings, sd:/config/boreale/agent.conf: what
-// it may ask of the network beyond its broker. Both checks are off until
-// someone turns them on, so an agent that only talks to the broker stays that.
+// it may ask of the network beyond its broker. The version check is off until
+// someone turns it on. The clock check is on: one SNTP sample a day, which
+// compares the console's clocks with a time server and never sets them
+// (setting a clock would reset the play time). check_clock=0 turns it off.
 //
 //     schema=1
 //     check_versions=1            read the newest Atmosphère, hekate, sys-patch, firmware and
 //                                 boreale-ha (GitHub, switchbrew) every 12 h → latest.conf
-//     check_clock=1               compare the clocks with a time server every 2 h → latest.conf
+//     check_clock=1               compare the clocks with a time server every 24 h → latest.conf (default)
 //     ntp_server=pool.ntp.org     the server for check_clock
 //
 // A bl_kv file with a `schema`: keys a version does not know are kept, a file

@@ -45,7 +45,7 @@ extern "C" {
 #define BL_LATEST_KEPT_MAX  256
 // How long a reading holds before the agent takes another.
 #define BL_LATEST_VERSIONS_EVERY_S (12 * 3600)
-#define BL_LATEST_CLOCK_EVERY_S    (2 * 3600)
+#define BL_LATEST_CLOCK_EVERY_S    (24 * 3600)
 
 typedef struct {
     char     atmosphere[BL_LATEST_VER_MAX];

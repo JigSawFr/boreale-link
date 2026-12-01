@@ -56,6 +56,7 @@ static void test_due(void)
     l.checked = 100000;
     l.clock_checked = 100000;
     CHECK(!bl_latest_versions_due(&l, 100000 + 3600) && !bl_latest_clock_due(&l, 100000 + 3600));
+    CHECK(BL_LATEST_CLOCK_EVERY_S == 24 * 3600 && !bl_latest_clock_due(&l, 100000 + 23 * 3600));
     CHECK(!bl_latest_versions_due(&l, 100000 + BL_LATEST_VERSIONS_EVERY_S - 1));
     CHECK(bl_latest_versions_due(&l, 100000 + BL_LATEST_VERSIONS_EVERY_S));
     CHECK(bl_latest_clock_due(&l, 100000 + BL_LATEST_CLOCK_EVERY_S));

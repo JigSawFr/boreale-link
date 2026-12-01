@@ -11,9 +11,11 @@ static void test_defaults(void)
 {
     BlAgentConf c;
     bl_agent_conf_defaults(&c);
-    CHECK(!c.check_versions && !c.check_clock && !strcmp(c.ntp_server, BL_AGENT_NTP_DEFAULT));
+    CHECK(!c.check_versions && c.check_clock && !strcmp(c.ntp_server, BL_AGENT_NTP_DEFAULT));   // the clock check is on by default
     bl_agent_conf_parse(&c, "", 0);   // an empty file: the same
-    CHECK(!c.check_versions && !c.check_clock);
+    CHECK(!c.check_versions && c.check_clock);
+    bl_agent_conf_parse(&c, "check_clock=0\n", 14);   // asked off: stays off
+    CHECK(!c.check_clock);
 }
 
 static void test_round_trip(void)
