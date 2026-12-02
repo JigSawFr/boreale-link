@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bl_net.h"
+#include "bl_trace.h"
+
 static void fail(BlHttpResult *out, const char *what, const char *detail)
 {
     snprintf(out->error, sizeof(out->error), "%s%s%s", what, detail && *detail ? ": " : "", detail ? detail : "");
@@ -85,8 +88,11 @@ bool bl_http_get(BlIo io, const char *host, uint16_t port, const char *path, con
 {
     memset(out, 0, sizeof(*out));
     char err[96] = "";
+    const uint64_t t0 = bl_now_ms();
+    BL_TRACE(BL_LOG_DEBUG, "http", "GET %.64s:%u %.100s", host, (unsigned)port, path);
     if (io.open(io.ctx, host, port, timeout_ms, err, sizeof(err)) != 0) {
         fail(out, "cannot connect", err);
+        BL_TRACE(BL_LOG_DEBUG, "http", "%.64s: cannot connect in %u ms (%.60s)", host, (unsigned)(bl_now_ms() - t0), err);
         return false;
     }
     char request[384];
@@ -125,6 +131,8 @@ bool bl_http_get(BlIo io, const char *host, uint16_t port, const char *path, con
             }
             if (state == 0) continue;
             got_head = true;
+            BL_TRACE(BL_LOG_VERBOSE, "http", "head: status %d%s%.80s, %u ms", out->status, out->location[0] ? ", location " : "",
+                     out->location, (unsigned)(bl_now_ms() - t0));
             data += took;
             len -= took;
             if (!on_body || out->status != 200) break;   // a redirect or an error: the head says it
@@ -138,5 +146,8 @@ bool bl_http_get(BlIo io, const char *host, uint16_t port, const char *path, con
     }
     io.close(io.ctx);
     if (!got_head && !out->error[0]) fail(out, "no answer", NULL);
+    BL_TRACE(BL_LOG_VERBOSE, "http", "%.64s%.100s: %s, status %d, %u B of body, %u ms%s%.60s", host, path,
+             got_head ? "done" : "no head", out->status, (unsigned)out->body_bytes, (unsigned)(bl_now_ms() - t0),
+             out->error[0] ? ", " : "", out->error);
     return got_head;
 }

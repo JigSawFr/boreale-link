@@ -1,6 +1,8 @@
 // Copyright (C) 2026 JigSawFr.  GPLv3-or-later (see LICENSE).
 #include "mqtt_client.h"
 
+#include "bl_trace.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -22,6 +24,7 @@ void mqtt_client_init(MqttClient *c, BlIo io, uint8_t *rx, size_t rx_cap, uint64
 static int fail(MqttClient *c, const char *why)
 {
     if (why) snprintf(c->error, sizeof(c->error), "%s", why);
+    BL_TRACE(BL_LOG_DEBUG, "mqtt", "failed: %.100s (was %s)", c->error, c->connected ? "connected" : "connecting");
     if (c->open && c->io.close) c->io.close(c->io.ctx);
     c->open = false;
     c->connected = false;
@@ -54,6 +57,8 @@ static int handle(MqttClient *c, const MqttPacket *p, uint8_t want, uint16_t wan
     case MQTT_PUBLISH: {
         MqttPublish msg;
         if (mqtt_decode_publish(p, c->version, &msg) != MQTT_OK) return fail(c, "the broker sent a malformed message");
+        BL_TRACE(BL_LOG_VERBOSE, "mqtt", "message in: %.*s, %u B, qos %u%s", (int)(msg.topic_len > 80 ? 80 : msg.topic_len), msg.topic, (unsigned)msg.payload_len,
+                 (unsigned)msg.qos, msg.retain ? ", retained" : "");
         if (c->on_message) c->on_message(c->user, &msg);
         if (msg.qos == 1) {
             const size_t n = mqtt_encode_puback(c->tx, sizeof(c->tx), msg.packet_id);
@@ -64,6 +69,7 @@ static int handle(MqttClient *c, const MqttPacket *p, uint8_t want, uint16_t wan
         return 0;
     }
     case MQTT_PINGRESP:
+        BL_TRACE(BL_LOG_VERBOSE, "mqtt", "pong in %u ms", c->ping_sent_ms ? (unsigned)(c->now_ms() - c->ping_sent_ms) : 0u);
         c->ping_sent_ms = 0;
         return 0;
     case MQTT_CONNACK:
@@ -121,6 +127,7 @@ static int pump(MqttClient *c, int timeout_ms, uint8_t want, uint16_t want_id, b
         MqttPacket p;
         const MqttResult r = mqtt_parse(c->rx, c->rx_len, c->rx_cap, &p);
         if (r == MQTT_INCOMPLETE) break;
+        if (r == MQTT_MALFORMED) BL_TRACE(BL_LOG_DEBUG, "mqtt", "malformed packet, first byte 0x%02x, %u B held", c->rx[0], (unsigned)c->rx_len);
         if (r == MQTT_MALFORMED) return fail(c, "the broker sent a malformed packet");
         if (r == MQTT_TOO_LARGE) {
             // Its whole size, from its header (the length bytes are there).
@@ -135,6 +142,8 @@ static int pump(MqttClient *c, int timeout_ms, uint8_t want, uint16_t want_id, b
             }
             c->skip = i + remaining;
             c->dropped++;
+            BL_TRACE(BL_LOG_WARN, "mqtt", "a packet of %u B does not fit the %u B buffer: skipped (%u so far)",
+                     (unsigned)(i + remaining), (unsigned)c->rx_cap, (unsigned)c->dropped);
             const size_t d = c->skip < c->rx_len ? c->skip : c->rx_len;
             memmove(c->rx, c->rx + d, c->rx_len - d);
             c->rx_len -= d;
@@ -188,6 +197,9 @@ int mqtt_client_connect(MqttClient *c, const char *host, uint16_t port, const Mq
         return -1;
     }
     c->open = true;
+    const uint64_t t0 = c->now_ms();
+    BL_TRACE(BL_LOG_DEBUG, "mqtt", "CONNECT %s to %.64s:%u, keep-alive %u s, user %s", c->version == MQTT_V5 ? "5.0" : "3.1.1",
+             host, (unsigned)port, (unsigned)opts->keepalive_s, opts->username ? "yes" : "no");
     MqttConnect o = *opts;
     o.version = c->version;
     // 5.0: nothing larger than the receive buffer (the broker drops it, rather
@@ -203,6 +215,8 @@ int mqtt_client_connect(MqttClient *c, const char *host, uint16_t port, const Mq
     if (await(c, MQTT_CONNACK, 0, timeout_ms, body, sizeof(body), &len) < 0) {
         // A broker that does not know the version may just close the stream.
         if (!strcmp(c->error, "the broker closed the connection")) c->version_refused = true;
+        BL_TRACE(BL_LOG_DEBUG, "mqtt", "no CONNACK after %u ms%s", (unsigned)(c->now_ms() - t0),
+                 c->version_refused ? " (the broker hung up: a version refusal?)" : "");
         return -1;
     }
     MqttPacket p;
@@ -222,6 +236,8 @@ int mqtt_client_connect(MqttClient *c, const char *host, uint16_t port, const Mq
         char why[128];
         const char *text = ack.v311 ? mqtt_connack_text(ack.return_code) : mqtt_reason_text(ack.return_code);
         c->version_refused = ack.v311 ? ack.return_code == 1 : ack.return_code == MQTT_RC_UNSUPPORTED_VERSION;
+        BL_TRACE(BL_LOG_DEBUG, "mqtt", "CONNACK refused: code 0x%02x after %u ms", (unsigned)ack.return_code,
+                 (unsigned)(c->now_ms() - t0));
         snprintf(why, sizeof(why), "the broker refused the connection: %s%s%.60s%s", text, ack.reason[0] ? " (" : "",
                  ack.reason, ack.reason[0] ? ")" : "");
         return fail(c, why);
@@ -235,6 +251,8 @@ int mqtt_client_connect(MqttClient *c, const char *host, uint16_t port, const Mq
     c->max_out = ack.max_packet;
     c->connected = true;
     c->last_in_ms = c->now_ms();
+    BL_TRACE(BL_LOG_DEBUG, "mqtt", "CONNACK ok in %u ms: keep-alive %u s%s, max packet %u B", (unsigned)(c->last_in_ms - t0),
+             (unsigned)c->keepalive_s, ack.has_server_keepalive ? " (the broker's)" : "", (unsigned)c->max_out);
     return 0;
 }
 
@@ -244,6 +262,8 @@ int mqtt_client_subscribe(MqttClient *c, const char *const *topics, const uint8_
     if (!c->connected) return -1;
     const uint16_t id = take_id(c);
     const size_t n = mqtt_encode_subscribe(c->tx, sizeof(c->tx), c->version, id, topics, qos, count);
+    BL_TRACE(BL_LOG_DEBUG, "mqtt", "SUBSCRIBE %u filter(s), %u required, id %u", (unsigned)count, (unsigned)required, (unsigned)id);
+    for (size_t k = 0; k < count; k++) BL_TRACE(BL_LOG_VERBOSE, "mqtt", "  filter %.100s (qos %u)", topics[k], (unsigned)qos[k]);
     if (n == 0) return fail(c, "the subscription does not fit");
     if (send_bytes(c, c->tx, n) < 0) return -1;
     uint8_t body[256];
@@ -261,8 +281,10 @@ int mqtt_client_subscribe(MqttClient *c, const char *const *topics, const uint8_
         return fail(c, "the broker sent a malformed SUBACK");
     int refused = 0;
     for (size_t i = 0; i < count; i++) {
+        BL_TRACE(BL_LOG_VERBOSE, "mqtt", "  filter %u: code 0x%02x", (unsigned)i, (unsigned)codes[i]);
         if (codes[i] < 0x80u) continue;
         if (i >= required) {
+            BL_TRACE(BL_LOG_WARN, "mqtt", "optional filter %u refused (code 0x%02x)", (unsigned)i, (unsigned)codes[i]);
             refused++;
             continue;
         }
@@ -280,10 +302,16 @@ int mqtt_client_publish_begin(MqttClient *c, const char *topic, size_t len, bool
 {
     if (!c->connected) return -1;
     const size_t n = mqtt_encode_publish_head(c->tx, sizeof(c->tx), c->version, topic, len, 0, retain, false, 0);
-    if (n == 0) return -1;   // a topic that cannot be published to: the connection is fine
+    if (n == 0) {
+        BL_TRACE(BL_LOG_DEBUG, "mqtt", "publish to %.80s not encodable (%u B)", topic, (unsigned)len);
+        return -1;   // a topic that cannot be published to: the connection is fine
+    }
+    BL_TRACE(BL_LOG_VERBOSE, "mqtt", "publish %.80s: %u B%s", topic, (unsigned)len, retain ? ", retained" : "");
     if (c->max_out && n + len > c->max_out) {
         // Larger than the broker takes (5.0): it would disconnect.
         c->too_large++;
+        BL_TRACE(BL_LOG_WARN, "mqtt", "publish to %.80s not sent: %u B over the broker's %u B limit (%u so far)", topic,
+                 (unsigned)(n + len), (unsigned)c->max_out, (unsigned)c->too_large);
         return -1;
     }
     return send_bytes(c, c->tx, n);
@@ -318,6 +346,7 @@ int mqtt_client_poll(MqttClient *c, int timeout_ms)
             const size_t n = mqtt_encode_empty(c->tx, sizeof(c->tx), MQTT_PINGREQ);
             if (send_bytes(c, c->tx, n) < 0) return -1;
             c->ping_sent_ms = c->now_ms();
+            BL_TRACE(BL_LOG_VERBOSE, "mqtt", "ping (quiet for %u ms)", (unsigned)(now - (c->last_out_ms < c->last_in_ms ? c->last_in_ms : c->last_out_ms)));
         }
     }
     bool got = false;
@@ -326,6 +355,7 @@ int mqtt_client_poll(MqttClient *c, int timeout_ms)
 
 void mqtt_client_close(MqttClient *c, bool send_disconnect)
 {
+    if (c->open) BL_TRACE(BL_LOG_DEBUG, "mqtt", "closed (%s)", send_disconnect && c->connected ? "DISCONNECT sent" : "no DISCONNECT");
     if (c->open && c->connected && send_disconnect) {
         const size_t n = mqtt_encode_empty(c->tx, sizeof(c->tx), MQTT_DISCONNECT);
         c->io.write(c->io.ctx, c->tx, n, 1000);

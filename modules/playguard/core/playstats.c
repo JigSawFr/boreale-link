@@ -10,6 +10,7 @@
 
 #include "../util/playlog.h"
 #include "bl_cache.h"
+#include "bl_trace.h"
 #include "core/calendar.h"
 #include "playstats_logic.h"
 #include "time_ops.h"
@@ -265,8 +266,10 @@ size_t playstats_days(PlayLogTotal *out, size_t max, u64 *now, u8 day_wday[7], u
     *playing = *playing_since = 0;
     if (waiting) *waiting = 0;
     time_local_now(now, NULL);
+    const u64 t0 = armGetSystemTick();
     Result rc = pdmqryInitialize();
     if (R_FAILED(rc)) {
+        BL_TRACE(BL_LOG_DEBUG, "pdm", "play log unavailable: rc 0x%x", (unsigned)rc);
         if (rc_out) *rc_out = rc;
         return 0;
     }
@@ -295,6 +298,9 @@ size_t playstats_days(PlayLogTotal *out, size_t max, u64 *now, u8 day_wday[7], u
         playlog_now(events, count, playing, playing_since, &waiting_id);
         if (waiting) *waiting = waiting_id;
     }
+    BL_TRACE(R_SUCCEEDED(rc) ? BL_LOG_VERBOSE : BL_LOG_DEBUG, "pdm", "days: %u event(s)%s, %u game(s), rc 0x%x, %u ms",
+             (unsigned)count, capped ? " (the newest only: the log is longer)" : "", (unsigned)n, (unsigned)rc,
+             (unsigned)(armTicksToNs(armGetSystemTick() - t0) / 1000000ULL));
     free(events);
     pdmqryExit();
     if (rc_out) *rc_out = rc;
@@ -307,7 +313,10 @@ Result playstats_front(u64 *playing, u64 *since, u64 *waiting)
 {
     *playing = *since = *waiting = 0;
     Result rc = pdmqryInitialize();
-    if (R_FAILED(rc)) return rc;
+    if (R_FAILED(rc)) {
+        BL_TRACE(BL_LOG_DEBUG, "pdm", "front: pdm unavailable, rc 0x%x", (unsigned)rc);
+        return rc;
+    }
     s32 total = 0, start = 0, end = 0;
     rc = pdmqryGetAvailablePlayEventRange(&total, &start, &end);
     if (R_SUCCEEDED(rc) && total > 0) {
@@ -323,6 +332,7 @@ Result playstats_front(u64 *playing, u64 *since, u64 *waiting)
         if (R_SUCCEEDED(rc)) playlog_now(events, count, playing, since, waiting);
     }
     pdmqryExit();
+    if (R_FAILED(rc)) BL_TRACE(BL_LOG_DEBUG, "pdm", "front: read failed, rc 0x%x (%d event(s) in the log)", (unsigned)rc, (int)total);
     return rc;
 }
 
@@ -337,7 +347,11 @@ void playstats_fetch_for(PlayStats *out, const PlayAccount *account)
     time_local_now(&out->now, NULL);   // live, unlike time() (calendar.h)
 
     out->rc = nsInitialize();
-    if (R_FAILED(out->rc)) return;
+    if (R_FAILED(out->rc)) {
+        BL_TRACE(BL_LOG_DEBUG, "pdm", "games: ns unavailable, rc 0x%x", (unsigned)out->rc);
+        return;
+    }
+    BL_TRACE(BL_LOG_DEBUG, "pdm", "games: reading the installed games and their statistics%s", account ? " (one account)" : "");
 
     // Installed games.
     u64 *ids = NULL;

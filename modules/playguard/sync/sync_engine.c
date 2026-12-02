@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "bl_trace.h"
 #include "sync_discovery.h"
 #include "sync_entities.h"
 #include "sync_state.h"
@@ -140,6 +141,7 @@ size_t sync_engine_pending(const SyncEngine *e)
 
 void sync_engine_sync_now(SyncEngine *e)
 {
+    BL_TRACE(BL_LOG_DEBUG, "sync", "everything is published again (sync now)");
     e->want_state = e->want_activity = e->want_discovery = e->want_names = e->want_clear = true;
     e->want_capabilities = true;
     e->notices_hash = 0;
@@ -167,8 +169,12 @@ void sync_engine_discovery_changed(SyncEngine *e)
 int sync_engine_publish(SyncEngine *e, const char *sub, const char *payload, size_t len, bool retained)
 {
     char rel[96];
-    if (!sync_topic_sub(sub, rel, sizeof(rel))) return -1;
+    if (!sync_topic_sub(sub, rel, sizeof(rel))) {
+        BL_TRACE(BL_LOG_DEBUG, "sync", "publish %.40s refused: not a topic of ours", sub);
+        return -1;
+    }
     const int rc = bl_session_publish(&e->session, rel, payload, len, retained);
+    BL_TRACE(rc == 0 ? BL_LOG_VERBOSE : BL_LOG_DEBUG, "sync", "published %.40s (%u B)%s", sub, (unsigned)len, rc == 0 ? "" : ": not sent");
     mirror(e);
     return rc;
 }
@@ -178,6 +184,7 @@ int sync_engine_publish_relay(SyncEngine *e, const char *rel, const void *payloa
     // Only another module's level: not PlayGuard's, not the console's own.
     if (!rel || !strncmp(rel, SYNC_MODULE "/", sizeof(SYNC_MODULE)) || sync_topic_is_device(rel)) return -1;
     const int rc = bl_session_publish(&e->session, rel, payload, len, retained);
+    BL_TRACE(rc == 0 ? BL_LOG_VERBOSE : BL_LOG_DEBUG, "sync", "relayed %.60s (%u B)%s", rel, (unsigned)len, rc == 0 ? "" : ": not sent");
     mirror(e);
     return rc;
 }
@@ -193,6 +200,7 @@ int sync_engine_publish_stream(SyncEngine *e, const char *sub, size_t len, bool 
 
 void sync_engine_stop(SyncEngine *e)
 {
+    BL_TRACE(BL_LOG_DEBUG, "sync", "engine stopped");
     bl_session_stop(&e->session);
     e->discovery_published = false;
     mirror(e);
@@ -221,6 +229,8 @@ void sync_engine_reconfigure(SyncEngine *e, const SyncConf *conf)
             e->discovery_published = false;
         }
     }
+    BL_TRACE(BL_LOG_DEBUG, "sync", "settings changed: %s%s", reconnect ? "reconnecting" : "kept the connection",
+             discovery_off ? ", discovery turned off" : "");
     if (reconnect) sync_engine_stop(e);
     e->conf = *conf;
     identity(e);
@@ -255,6 +265,7 @@ static void on_message(void *user, const MqttPublish *msg)
     // is on homeassistant/status whatever the discovery prefix.
     const size_t sn = sizeof(HA_STATUS_TOPIC) - 1;
     if (msg->topic_len == sn && !memcmp(msg->topic, HA_STATUS_TOPIC, sn)) {
+        BL_TRACE(BL_LOG_INFO, "sync", "Home Assistant says %.*s", (int)(msg->payload_len > 16 ? 16 : msg->payload_len), (const char *)msg->payload);
         if (msg->payload_len == 6 && !memcmp(msg->payload, "online", 6)) sync_engine_sync_now(e);
         return;
     }
@@ -266,6 +277,7 @@ static void on_message(void *user, const MqttPublish *msg)
         !memcmp(msg->topic + bl + 1, INTEGRATION_TOPIC, il)) {
         if (msg->payload_len <= SYNC_INTEGRATION_MAX && e->host.integration)
             e->host.integration(e->host.ctx, (const char *)msg->payload, msg->payload_len);
+        BL_TRACE(BL_LOG_DEBUG, "sync", "the integration's version came (%u B)", (unsigned)msg->payload_len);
         return;
     }
 
@@ -276,9 +288,13 @@ static void on_message(void *user, const MqttPublish *msg)
         const bool own = rl >= sizeof(SYNC_MODULE) && !memcmp(rel, SYNC_MODULE "/", sizeof(SYNC_MODULE));
         if (!own && rl > 4 && !memcmp(rel + rl - 4, "/set", 4)) {
             char topic[96];
-            if (rl >= sizeof(topic)) return;
+            if (rl >= sizeof(topic)) {
+                BL_TRACE(BL_LOG_WARN, "sync", "a relayed topic of %u B is too long: dropped", (unsigned)rl);
+                return;
+            }
             memcpy(topic, rel, rl);
             topic[rl] = '\0';
+            BL_TRACE(BL_LOG_DEBUG, "sync", "order for another homebrew: %.60s (%u B)", topic, (unsigned)msg->payload_len);
             e->host.relay(e->host.ctx, topic, msg->payload, msg->payload_len, msg->retain);
             return;
         }
@@ -286,7 +302,10 @@ static void on_message(void *user, const MqttPublish *msg)
 
     // <base>/playguard/<entity>/set: not taken while the module is off (the
     // broker keeps a retained order for when it is on again).
-    if (e->no_module) return;
+    if (e->no_module) {
+        BL_TRACE(BL_LOG_VERBOSE, "sync", "message ignored: PlayGuard's module is off");
+        return;
+    }
     const size_t ml = sizeof(SYNC_MODULE "/") - 1;
     if (msg->topic_len < bl + 1 + ml + 5 || memcmp(msg->topic, e->base, bl) || msg->topic[bl] != '/' ||
         memcmp(msg->topic + bl + 1, SYNC_MODULE "/", ml))
@@ -306,10 +325,13 @@ static void on_message(void *user, const MqttPublish *msg)
         for (size_t i = 0; i < SYNC_QUEUE_MAX; i++)
             if (e->queue[i].id && !e->queue[i].in_flight && !strcmp(e->queue[i].entity, entity))
                 memset(&e->queue[i], 0, sizeof(e->queue[i]));
+        BL_TRACE(BL_LOG_VERBOSE, "sync", "order %.40s cleared on the broker", entity);
         return;
     }
     if (msg->payload_len >= SYNC_PAYLOAD_MAX) {
         e->status.dropped++;
+        BL_TRACE(BL_LOG_WARN, "sync", "order %.40s dropped: %u B is over the limit (%u dropped so far)", entity,
+                 (unsigned)msg->payload_len, (unsigned)e->status.dropped);
         return;
     }
 
@@ -320,8 +342,10 @@ static void on_message(void *user, const MqttPublish *msg)
         for (size_t i = 0; i < SYNC_QUEUE_MAX; i++) {
             const SyncQueued *q = &e->queue[i];
             if (q->id && q->in_flight && !strcmp(q->entity, entity) && strlen(q->payload) == msg->payload_len &&
-                !memcmp(q->payload, msg->payload, msg->payload_len))
+                !memcmp(q->payload, msg->payload, msg->payload_len)) {
+                BL_TRACE(BL_LOG_VERBOSE, "sync", "order %.40s already under way: replay ignored", entity);
                 return;
+            }
         }
 
     // The newest order for an entity replaces one still waiting in the queue.
@@ -333,6 +357,7 @@ static void on_message(void *user, const MqttPublish *msg)
     if (!slot) {
         // Full: it stays retained on the broker and comes back at the next connection.
         e->status.dropped++;
+        BL_TRACE(BL_LOG_WARN, "sync", "order %.40s dropped: the queue is full (it comes back at the next connection)", entity);
         return;
     }
     memset(slot, 0, sizeof(*slot));
@@ -344,6 +369,8 @@ static void on_message(void *user, const MqttPublish *msg)
     if (e->next_id == 0) e->next_id = 1;
     slot->group = slot->id;
     slot->received_ms = e->now_ms();
+    BL_TRACE(BL_LOG_DEBUG, "sync", "order #%u queued: %.40s%s (%u B)", (unsigned)slot->id, entity, msg->retain ? ", retained" : "",
+             (unsigned)msg->payload_len);
 }
 
 // ---- orders ----
@@ -406,6 +433,9 @@ static void finish_one(SyncEngine *e, SyncQueued *q, const SyncOutcome *out)
         const bool rc_set = out->rc != 0;
         publish_event(e, event_type(out), q->entity, q->payload, out->reason, rc_set, out->rc);
     }
+    BL_TRACE(waiting ? BL_LOG_DEBUG : BL_LOG_INFO, "sync", "order %.40s: %s%s%s (%u ms in the queue)", q->entity,
+             waiting ? "waiting" : out->applied ? "applied" : "refused: ", waiting || out->applied ? "" : sync_reason_name(out->reason),
+             out->rc ? ", console rc set" : "", (unsigned)(e->now_ms() - q->received_ms));
     if (!waiting) {
         // Used once: clear it on the broker.
         char sub[SYNC_ENTITY_MAX + 8];
@@ -516,6 +546,7 @@ static void process_orders(SyncEngine *e)
         SyncIntent in;
         const SyncReason parsed = sync_apply_parse(q->entity, q->payload, strlen(q->payload), &in);
         if (parsed != SyncReason_None) {
+            BL_TRACE(BL_LOG_DEBUG, "sync", "order %.40s does not parse: %s", q->entity, sync_reason_name(parsed));
             reject(e, q, parsed);
             continue;
         }
@@ -545,7 +576,10 @@ static void process_orders(SyncEngine *e)
             }
         }
         if (is_limit(in.kind)) {
-            if (!limits_settled) return;   // the next turn
+            if (!limits_settled) {
+                BL_TRACE(BL_LOG_VERBOSE, "sync", "limit orders wait for a pause (%u ms)", (unsigned)SYNC_LIMIT_SETTLE_MS);
+                return;   // the next turn
+            }
             // Every limit order waiting, in the order they came, as one week.
             SyncIntent week;
             memset(&week, 0, sizeof(week));
@@ -601,6 +635,7 @@ static void publish_discovery(SyncEngine *e)
     SyncDiscovery d = { &e->conf, e->sw_version, read_only(e), (const char(*)[SYNC_PROFILE_MAX])e->profiles, n_profiles,
                         &e->device };
     const size_t n = sync_discovery_build(&d, e->scratch, sizeof(e->scratch));
+    BL_TRACE(BL_LOG_DEBUG, "sync", "discovery: %u B for %u profile(s)", (unsigned)n, (unsigned)n_profiles);
     if (!n) {
         logf_(e, "remote link: the discovery does not fit%s%s", NULL, NULL);
         return;
@@ -617,6 +652,7 @@ static void publish_discovery(SyncEngine *e)
 // clear, which knows their dates.
 static void clear_unpublished(SyncEngine *e)
 {
+    BL_TRACE(BL_LOG_DEBUG, "sync", "clearing what is not published%s", e->no_module ? " (the module is off)" : "");
     if (e->no_module) {
         // Without PlayGuard's module nothing of its stays on the broker: its
         // documents and the console's discovery as the agent published them.
@@ -730,7 +766,10 @@ static void publish_changed(SyncEngine *e, const char *sub, uint32_t *last_hash,
     uint32_t h = 2166136261u;
     for (size_t i = 0; i < n; i++) h = (h ^ (uint8_t)e->scratch[i]) * 16777619u;
     h = h ? h : 1;
-    if (h == *last_hash && now - *last_ms < STATE_REPUBLISH_MS) return;
+    if (h == *last_hash && now - *last_ms < STATE_REPUBLISH_MS) {
+        BL_TRACE(BL_LOG_VERBOSE, "sync", "%s unchanged (%u B): not sent again", sub, (unsigned)n);
+        return;
+    }
     if (sync_engine_publish(e, sub, e->scratch, n, true) == 0) {
         *last_hash = h;
         *last_ms = now;
@@ -826,6 +865,8 @@ static int subscribe(SyncEngine *e)
     // link down.
     const size_t base_count = e->no_module ? 2 : 3;
     const int refused = bl_session_subscribe(&e->session, topics, qos, count, e->no_module ? 1 : 2);
+    BL_TRACE(refused < 0 ? BL_LOG_WARN : BL_LOG_DEBUG, "sync", "subscribed to %u filter(s): %s (%d optional refused)", (unsigned)count,
+             refused < 0 ? "failed" : "ok", refused < 0 ? 0 : refused);
     if (refused > 0 && count == base_count)
         logf_(e, "remote link: the broker refused %s%s, the integration's version stays unknown", integration, NULL);
     else if (refused > 0)
@@ -843,6 +884,7 @@ static int relay_slot(SyncEngine *e, const char *module)
     if (e->n_relay_modules >= SYNC_RELAY_MODULES) return -1;
     const size_t at = e->n_relay_modules++;
     snprintf(e->relay_modules[at], SYNC_RELAY_MODULE_MAX, "%s", module);
+    BL_TRACE(BL_LOG_DEBUG, "sync", "relaying for the module %.20s", module);
     // Connected: this module's orders now (retained ones come back with it);
     // else the next connection subscribes to them with the rest.
     if (bl_session_online(&e->session)) {
@@ -872,14 +914,18 @@ void sync_engine_relay_sync(SyncEngine *e, const SyncRelayModule *open, size_t n
         snprintf(e->relay_versions[at], sizeof(e->relay_versions[at]), "%s", open[i].version);
     }
     for (size_t i = 0; i < SYNC_RELAY_MODULES; i++) {
-        if (e->relay_open[i] != was_open[i] || (e->relay_open[i] && strcmp(was_version[i], e->relay_versions[i])))
+        if (e->relay_open[i] != was_open[i] || (e->relay_open[i] && strcmp(was_version[i], e->relay_versions[i]))) {
+            BL_TRACE(BL_LOG_DEBUG, "sync", "relay module %.20s %s (version %.16s)", e->relay_modules[i],
+                     e->relay_open[i] ? "opened" : "closed", e->relay_versions[i]);
             e->want_capabilities = true;
+        }
     }
 }
 
 void sync_engine_set_module(SyncEngine *e, bool on)
 {
     if (e->no_module == !on) return;
+    BL_TRACE(BL_LOG_DEBUG, "sync", "PlayGuard's module turned %s", on ? "on" : "off");
     e->no_module = !on;
     e->want_capabilities = true;
     if (!on) e->want_clear = true;
@@ -901,7 +947,10 @@ int sync_engine_step(SyncEngine *e, int max_wait_ms)
 {
     bl_session_woke(&e->session);
     if (!e->conf.enabled || sync_conf_problem(&e->conf)) {
-        if (e->session.mqtt.open) sync_engine_stop(e);
+        if (e->session.mqtt.open) {
+            BL_TRACE(BL_LOG_INFO, "sync", "link off: %s", e->conf.enabled ? sync_conf_problem(&e->conf) : "turned off in the settings");
+            sync_engine_stop(e);
+        }
         e->session.status.state = BlLink_Off;
         snprintf(e->session.status.error, sizeof(e->session.status.error), "%s",
                  e->conf.enabled ? sync_conf_problem(&e->conf) : "");

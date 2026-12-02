@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "bl_log.h"
+#include "bl_trace.h"
 #include "check.h"
 
 static void test_levels(void)
@@ -151,8 +152,67 @@ static void test_rotation(void)
     rmdir(dir);
 }
 
+// bl_trace: nothing without a sink, the level cut before anything is evaluated,
+// the library's lines reach the sink with their module and text.
+static int s_got;
+static BlLogLevel s_level;
+static char s_module[16], s_text[256];
+static void sink(BlLogLevel level, const char *module, const char *text)
+{
+    s_got++;
+    s_level = level;
+    snprintf(s_module, sizeof(s_module), "%s", module);
+    snprintf(s_text, sizeof(s_text), "%s", text);
+}
+
+static int s_evaluated;
+static int touch(void)
+{
+    return ++s_evaluated;
+}
+
+static void test_trace(void)
+{
+    // No sink: the threshold is below Error, so even an Error costs a comparison.
+    BL_TRACE(BL_LOG_ERROR, "net", "nobody listens %d", touch());
+    CHECK(s_evaluated == 0 && s_got == 0);
+
+    bl_trace_set(sink);
+    bl_trace_level_set(BL_LOG_INFO);
+    BL_TRACE(BL_LOG_DEBUG, "net", "refused %d", touch());   // under the threshold: not even evaluated
+    BL_TRACE(BL_LOG_VERBOSE, "net", "refused %d", touch());
+    CHECK(s_evaluated == 0 && s_got == 0);
+    BL_TRACE(BL_LOG_WARN, "mqtt", "kept %d", touch());
+    CHECK(s_evaluated == 1 && s_got == 1 && s_level == BL_LOG_WARN && !strcmp(s_module, "mqtt") && !strcmp(s_text, "kept 1"));
+
+    bl_trace_level_set(BL_LOG_VERBOSE);
+    BL_TRACE(BL_LOG_VERBOSE, "tls", "read %u B", 512u);
+    CHECK(s_got == 2 && s_level == BL_LOG_VERBOSE && !strcmp(s_text, "read 512 B"));
+    bl_trace_level_set(BL_LOG_ERROR);
+    BL_TRACE(BL_LOG_WARN, "net", "cut");
+    CHECK(s_got == 2);
+
+    // A long text is cut to the line, never overruns.
+    bl_trace_level_set(BL_LOG_DEBUG);
+    char big[600];
+    memset(big, 'x', sizeof(big) - 1);
+    big[sizeof(big) - 1] = '\0';
+    BL_TRACE(BL_LOG_DEBUG, "net", "%s", big);
+    CHECK(s_got == 3 && strlen(s_text) < BL_LOG_LINE_MAX);
+
+    // The sink removed: silent again, and the level kept for the next sink.
+    bl_trace_set(NULL);
+    BL_TRACE(BL_LOG_ERROR, "net", "gone");
+    CHECK(s_got == 3);
+    bl_trace_set(sink);
+    BL_TRACE(BL_LOG_DEBUG, "net", "back");
+    CHECK(s_got == 4);
+    bl_trace_set(NULL);
+}
+
 int main(void)
 {
+    test_trace();
     test_levels();
     test_format_parse();
     test_buffer();

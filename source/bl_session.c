@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "bl_trace.h"
+
 static void logf_(BlSession *s, const char *fmt, const char *a, const char *b)
 {
     if (!s->host.log) return;
@@ -37,6 +39,9 @@ void bl_session_lost(BlSession *s)
     snprintf(s->status.error, sizeof(s->status.error), "%s", s->mqtt.error[0] ? s->mqtt.error : "connection lost");
     s->status.state = BlLink_Waiting;
     s->status.next_attempt_ms = s->now_ms() + s->backoff_ms;
+    BL_TRACE(BL_LOG_DEBUG, "link", "lost after %u s online (%u connects, %u published): next try in %u s",
+             s->status.online_since_ms ? (unsigned)((s->now_ms() - s->status.online_since_ms) / 1000) : 0u,
+             (unsigned)s->status.connects, (unsigned)s->status.publishes, (unsigned)(s->backoff_ms / 1000));
     if (s->host.lost) s->host.lost(s->host.ctx);
     logf_(s, "remote link: %s%s", s->status.error, NULL);
 }
@@ -55,6 +60,8 @@ bool bl_session_woke(BlSession *s)
     if (!t || !last || t <= last || !s->mqtt.connected) return false;
     const uint64_t keepalive = s->mqtt.keepalive_s ? s->mqtt.keepalive_s : BL_KEEPALIVE_S;
     if (t - last <= keepalive * 3 / 2) return false;
+    BL_TRACE(BL_LOG_DEBUG, "link", "the console slept %u s (keep-alive %u s): connection dropped", (unsigned)(t - last),
+             (unsigned)keepalive);
     mqtt_client_close(&s->mqtt, false);
     snprintf(s->mqtt.error, sizeof(s->mqtt.error), "the console slept, connecting again");
     s->backoff_ms = 0;
@@ -69,6 +76,7 @@ int bl_session_publish(BlSession *s, const char *sub, const void *payload, size_
     char topic[160];
     snprintf(topic, sizeof(topic), "%s/%s", s->conf.base, sub);
     const int rc = mqtt_client_publish(&s->mqtt, topic, payload, len, retained);
+    if (rc != 0) BL_TRACE(BL_LOG_DEBUG, "link", "publish %.80s failed (rc %d, %u B)", sub, rc, (unsigned)len);
     if (rc == 0) {
         s->status.publishes++;
         s->status.last_publish_ms = s->now_ms();
@@ -83,7 +91,9 @@ int bl_session_publish_stream(BlSession *s, const char *sub, size_t len, bool re
     if (!s->mqtt.connected) return -1;
     char topic[160];
     snprintf(topic, sizeof(topic), "%s/%s", s->conf.base, sub);
+    BL_TRACE(BL_LOG_VERBOSE, "link", "stream %.80s: %u B in pieces of up to %u B", sub, (unsigned)len, (unsigned)cap);
     if (mqtt_client_publish_begin(&s->mqtt, topic, len, retained) < 0) {
+        BL_TRACE(BL_LOG_DEBUG, "link", "stream %.80s not started", sub);
         if (!s->mqtt.connected) bl_session_lost(s);
         return -1;
     }
@@ -91,6 +101,8 @@ int bl_session_publish_stream(BlSession *s, const char *sub, size_t len, bool re
         const size_t want = len - sent < cap ? len - sent : cap;
         const size_t got = read(ctx, buf, want);
         if (got == 0 || got > want || mqtt_client_publish_more(&s->mqtt, buf, got) < 0) {
+            BL_TRACE(BL_LOG_DEBUG, "link", "stream %.80s cut short at %u of %u B (read %u)", sub, (unsigned)sent,
+                     (unsigned)len, (unsigned)got);
             // Half a packet went out: the broker would read what comes next
             // as its end. Closed, connected again at the next turn.
             if (s->mqtt.connected) {
@@ -105,6 +117,7 @@ int bl_session_publish_stream(BlSession *s, const char *sub, size_t len, bool re
     }
     s->status.publishes++;
     s->status.last_publish_ms = s->now_ms();
+    BL_TRACE(BL_LOG_VERBOSE, "link", "stream %.80s sent (%u B)", sub, (unsigned)len);
     return 0;
 }
 
@@ -133,6 +146,8 @@ void bl_session_stop(BlSession *s)
         snprintf(topic, sizeof(topic), "%s/availability", s->conf.base);
         mqtt_client_publish(&s->mqtt, topic, "offline", 7, true);
     }
+    BL_TRACE(BL_LOG_DEBUG, "link", "stopped (%u connects, %u published)", (unsigned)s->status.connects,
+             (unsigned)s->status.publishes);
     mqtt_client_close(&s->mqtt, true);
     s->status.state = BlLink_Off;
 }
@@ -141,6 +156,7 @@ void bl_session_retry_now(BlSession *s)
 {
     s->backoff_ms = 0;
     s->status.next_attempt_ms = 0;
+    BL_TRACE(BL_LOG_DEBUG, "link", "next attempt now (new settings)");
     if (s->status.state != BlLink_Online) s->status.state = BlLink_Waiting;
 }
 
@@ -170,6 +186,9 @@ static int connect_now(BlSession *s)
         c.version = s->proto_ok ? s->proto_ok : MQTT_V5;
         other = c.version == MQTT_V5 ? MQTT_V311 : MQTT_V5;
     }
+    const uint64_t t0 = s->now_ms();
+    BL_TRACE(BL_LOG_DEBUG, "link", "attempt %u: %.64s:%u, version %s%s, base %.60s", (unsigned)s->status.connects,
+             s->conf.host, (unsigned)s->conf.port, c.version == MQTT_V5 ? "5.0" : "3.1.1", other ? " (auto)" : "", s->conf.base);
     int rc = mqtt_client_connect(&s->mqtt, s->conf.host, s->conf.port, &c, BL_CONNECT_TIMEOUT_MS);
     if (rc < 0 && other && s->mqtt.version_refused) {
         logf_(s, "remote link: MQTT %s refused (%s), trying the other version", c.version == MQTT_V5 ? "5.0" : "3.1.1",
@@ -177,10 +196,16 @@ static int connect_now(BlSession *s)
         c.version = other;
         rc = mqtt_client_connect(&s->mqtt, s->conf.host, s->conf.port, &c, BL_CONNECT_TIMEOUT_MS);
     }
-    if (rc < 0) return -1;
+    if (rc < 0) {
+        BL_TRACE(BL_LOG_DEBUG, "link", "attempt %u failed after %u ms: %.100s", (unsigned)s->status.connects,
+                 (unsigned)(s->now_ms() - t0), s->mqtt.error);
+        return -1;
+    }
     if (other) s->proto_ok = s->mqtt.version;
     s->status.protocol = s->mqtt.version;
     if (mqtt_client_publish(&s->mqtt, will, "online", 6, true) < 0) return -1;
+    BL_TRACE(BL_LOG_DEBUG, "link", "connected in %u ms (MQTT %s), online announced", (unsigned)(s->now_ms() - t0),
+             s->mqtt.version == MQTT_V5 ? "5.0" : "3.1.1");
     if (s->host.subscribe && s->host.subscribe(s->host.ctx) < 0) {
         // The caller gave up on a connection still open: closed, its last
         // will says offline.
@@ -200,6 +225,7 @@ int bl_session_connect_due(BlSession *s, int max_wait_ms, bool *connected)
     const uint64_t now = s->now_ms();
     if (now < s->status.next_attempt_ms) {
         s->status.state = BlLink_Waiting;
+        BL_TRACE(BL_LOG_VERBOSE, "link", "waiting %u ms before the next attempt", (unsigned)(s->status.next_attempt_ms - now));
         const uint64_t left = s->status.next_attempt_ms - now;
         return (int)(left < (uint64_t)max_wait_ms ? left : (uint64_t)max_wait_ms);
     }
@@ -207,6 +233,7 @@ int bl_session_connect_due(BlSession *s, int max_wait_ms, bool *connected)
     if (connect_now(s) < 0) {
         s->backoff_ms = s->backoff_ms ? s->backoff_ms * 2 : BL_BACKOFF_MIN_MS;
         if (s->backoff_ms > BL_BACKOFF_MAX_MS) s->backoff_ms = BL_BACKOFF_MAX_MS;
+        BL_TRACE(BL_LOG_DEBUG, "link", "backoff now %u s", (unsigned)(s->backoff_ms / 1000));
         bl_session_lost(s);
         return 0;
     }
@@ -214,6 +241,7 @@ int bl_session_connect_due(BlSession *s, int max_wait_ms, bool *connected)
     s->status.state = BlLink_Online;
     s->status.error[0] = '\0';
     s->status.online_since_ms = s->now_ms();
+    BL_TRACE(BL_LOG_DEBUG, "link", "online (connect %u, subscriptions done)", (unsigned)s->status.connects);
     *connected = true;
     return -1;
 }

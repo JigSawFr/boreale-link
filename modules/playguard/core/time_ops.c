@@ -6,6 +6,8 @@
 #include <string.h>
 #include <time.h>
 
+#include "bl_trace.h"
+
 // IStaticService (time:s): 0 GetStandardUserSystemClock, 1 GetStandardNetworkSystemClock,
 // 3 GetTimeZoneService, 4 GetStandardLocalSystemClock,
 // 100 IsStandardUserSystemClockAutomaticCorrectionEnabled,
@@ -62,6 +64,10 @@ void time_clock_snapshot(TimeSnapshot *out)
         out->location_rc = read_location(&root, out->location, sizeof(out->location));
     }
     serviceClose(&root);
+    BL_TRACE(BL_LOG_VERBOSE, "clock", "snapshot: service 0x%x, user %llu (0x%x), network %llu (0x%x), local %llu (0x%x), auto %d (0x%x), accurate %d (0x%x)",
+             (unsigned)out->service_rc, (unsigned long long)out->user_time, (unsigned)out->user_rc, (unsigned long long)out->network_time,
+             (unsigned)out->network_rc, (unsigned long long)out->local_time, (unsigned)out->local_rc, out->automatic,
+             (unsigned)out->automatic_rc, out->accuracy, (unsigned)out->accuracy_rc);
 }
 
 Result time_network_accuracy(bool *accurate)
@@ -87,12 +93,16 @@ static void write_network(Service *network, u64 utc_seconds, TimeApply *out)
     out->target = utc_seconds;
     out->write_attempted = true;
     out->write_rc = serviceDispatchIn(network, 1, utc_seconds);
+    BL_TRACE(R_SUCCEEDED(out->write_rc) ? BL_LOG_INFO : BL_LOG_WARN, "clock", "network clock set to %llu: rc 0x%x",
+             (unsigned long long)utc_seconds, (unsigned)out->write_rc);
     if (R_SUCCEEDED(out->write_rc)) {
         out->verify_attempted = true;
         out->verify_rc = serviceDispatchOut(network, 0, out->readback);
         // Allow the small interval elapsed during IPC; never underflow.
         out->verified = R_SUCCEEDED(out->verify_rc) && out->readback >= utc_seconds &&
                         out->readback - utc_seconds <= 5;
+        BL_TRACE(out->verified ? BL_LOG_DEBUG : BL_LOG_WARN, "clock", "read back %llu (rc 0x%x): %s",
+                 (unsigned long long)out->readback, (unsigned)out->verify_rc, out->verified ? "verified" : "not what was written");
     }
 }
 
@@ -102,12 +112,14 @@ void time_clock_apply(u64 utc_seconds, TimeApply *out)
     time_clock_snapshot(&out->before);
     out->target = utc_seconds;
     const Result gate = core_change_allowed();   // read-only, or the PIN asked first
+    BL_TRACE(BL_LOG_DEBUG, "clock", "apply %llu: gate 0x%x", (unsigned long long)utc_seconds, (unsigned)gate);
     if (R_FAILED(gate)) {
         out->open_rc = gate;
         time_clock_snapshot(&out->after);
         return;
     }
     if (R_FAILED(out->before.automatic_rc) || !out->before.automatic) {
+        BL_TRACE(BL_LOG_INFO, "clock", "not set: the console's automatic correction is off");
         out->refused_automatic = true;
         out->after = out->before;
         return;
@@ -127,6 +139,7 @@ void time_clock_set_to_user(TimeApply *out)
     time_clock_snapshot(&out->before);
     out->target = out->before.user_time;
     const Result gate = core_change_allowed();   // read-only, or the PIN asked first
+    BL_TRACE(BL_LOG_DEBUG, "clock", "set to the user clock: gate 0x%x", (unsigned)gate);
     if (R_FAILED(gate)) {
         out->open_rc = gate;
         time_clock_snapshot(&out->after);

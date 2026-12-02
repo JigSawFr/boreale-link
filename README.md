@@ -32,6 +32,7 @@ of them; this code comes from its `source/link/`.
 | `source/bl_updates.{h,c}` | `sd:/config/boreale/updates.conf`, the newest release of each homebrew as the last update check found it: one homebrew checks for all, at most once a day. |
 | `source/bl_latest.{h,c}` | `sd:/config/boreale/latest.conf`, what the console runs on as the agent last saw it: the newest Atmosphère, hekate, sys-patch, Nintendo firmware and Home Assistant integration, and how far the network and user clocks are from a time server. Also reads a version out of a release tag, a redirect and switchbrew's table. |
 | `source/bl_agent_conf.{h,c}` | `sd:/config/boreale/agent.conf`, the agent's own settings: `check_versions`, `check_clock` (both on by default), `ntp_server`, and the journal's `log_level`, `log_max_kb`, `log_keep_files` (`schema` 2), with setters for a settings screen. |
+| `source/bl_trace.{h,c}` | How the transport (net, TLS, MQTT, session, HTTP, NTP) and the console readers write to the caller's journal: `BL_TRACE(level, module, fmt, …)` hands one line to the sink the caller installed (`bl_trace_set`, `bl_trace_level_set`); no sink or a level over the threshold is one integer comparison, before any argument is evaluated. Host-tested (`tests/log`). |
 | `source/bl_log.{h,c}` | The journal's line format (`HH:MM:SS.mmm L module text`) and its reader (older lines still read), the levels and the zero-cost test before formatting, the write buffer, and the size-rotated file (`agent.log`, `.1` … `.N`). Host-tested (`tests/log`). |
 | `source/bl_http.{h,c}` | One HTTP/1.0 GET over a `BlIo` (plain or TLS): status, `Location`, the body in pieces. |
 | `source/bl_ntp.{h,c}` | One SNTP sample over UDP, read-only (the packet's checks are plain C). |
@@ -178,11 +179,16 @@ log_keep_files=3         rotated files kept, agent.log.1 … .N (1-10)
 
 `sd:/config/boreale/agent.log` holds the agent's journal, one record per line
 (`bl_log`): `10:42:07.315 I link started (host, tls)`, the time of day to the
-millisecond, the level (E, W, I, D), a short module (`link`, `ipc`, `check`,
-`clock`, `rules`, `sd`…) and the text. Warn is shown from Info up; Debug is
-offered by a homebrew only in its developer mode, and adds what the other
-levels leave out: durations, sizes, status and error codes, the state before
-and after. The level is tested before a line is formatted, so Debug costs
+millisecond, the level (E, W, I, D, V), a short module (`net`, `tls`, `mqtt`,
+`link`, `sync`, `ipc`, `order`, `pctl`, `pdm`, `read`, `rules`, `week`, `breaks`,
+`clock`, `check`, `sd`…) and the text. Each level has its job: Error is a
+failure the user must know about, Warn a degraded step that goes on, Info a
+state change a person reads (link up or down, an order and its outcome, a new
+day, a limit written), Debug the steps and what they cost (durations, sizes,
+status and error codes, the state before and after, every console read and
+write), Verbose every exchange (packets, bytes, each file read, each IPC
+command, the timer's raw values). Debug and Verbose are offered by a homebrew
+only in its developer mode. The level is tested before a line is formatted, so Debug costs
 nothing while the level is Info or Error. The lines are written to the card in
 groups (every 3 s at most), the file rotates at `log_max_kb` and keeps
 `log_keep_files` older ones; the agent reads the level and the limits again
