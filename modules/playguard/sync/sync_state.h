@@ -45,12 +45,22 @@ typedef struct {
     uint64_t next_ts;                   // user clock, POSIX seconds: when the next pause is due; 0 not known
 } SyncBreaksView;
 
+// Time played per user account.
+typedef struct {
+    uint64_t uid[2];
+    uint32_t seconds;
+} SyncAccountTime;
+
 // The weekly budget (rules.json's `week_budget_min`) and the week it holds.
+#define SYNC_WEEK_ACCOUNTS 8   // as many accounts as the play log tells apart
 typedef struct {
     bool     enabled;
     int      budget_min;
     bool     week_known;   // played_min and left_min were worked out
     int      played_min, left_min;
+    bool     accounts_known;   // each account's time this week was worked out (week_known too)
+    size_t   n_accounts;
+    SyncAccountTime accounts[SYNC_WEEK_ACCOUNTS];   // seconds played since the week began
 } SyncWeekView;
 
 typedef struct {
@@ -108,12 +118,6 @@ typedef struct {
     uint64_t app_id;
     uint32_t seconds;
 } SyncAppTime;
-
-// Time played per user account.
-typedef struct {
-    uint64_t uid[2];
-    uint32_t seconds;
-} SyncAccountTime;
 
 typedef struct {
     const char            *source;
