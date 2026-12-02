@@ -19,12 +19,13 @@ relay_SRC   := source/bl_app.c source/bl_kv.c source/bl_relay.c source/bl_relay_
 latest_SRC  := source/bl_kv.c source/bl_link_conf.c source/bl_latest.c tests/latest/test.c
 http_SRC    := source/bl_http.c tests/http/test.c
 ntp_SRC     := source/bl_ntp.c source/bl_net.c tests/ntp/test.c
-agent_conf_SRC := source/bl_kv.c source/bl_agent_conf.c tests/agent_conf/test.c
+agent_conf_SRC := source/bl_kv.c source/bl_log.c source/bl_agent_conf.c tests/agent_conf/test.c
+log_SRC     := source/bl_log.c tests/log/test.c
 rules_SRC   := source/bl_kv.c source/bl_jread.c modules/playguard/sync/sync_rules.c modules/playguard/sync/sync_breaks.c modules/playguard/sync/sync_week.c tests/rules/test.c
 breaks_SRC  := modules/playguard/sync/sync_breaks.c tests/breaks/test.c
 week_SRC    := source/bl_kv.c modules/playguard/sync/sync_week.c tests/week/test.c
 apply_SRC   := modules/playguard/sync/sync_apply.c modules/playguard/sync/sync_conf.c source/bl_kv.c source/bl_link_conf.c tests/apply/test.c
-TESTS       := codec session link_conf app notices cache prefs updates relay latest http ntp agent_conf rules breaks apply week
+TESTS       := codec session link_conf app notices cache prefs updates relay latest http ntp agent_conf log rules breaks apply week
 
 .PHONY: test clean
 test: $(addprefix $(OUT)/,$(TESTS))

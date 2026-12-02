@@ -116,6 +116,10 @@ static bool handle(s32 index)
         mutexUnlock(&g_lock);
         if (cmd == AgentCmd_Hello && !had_session && has_session) s_app = s_handles[index];
     }
+    // Polling commands stay out: they come every second and say nothing.
+    if (cmd != AgentCmd_GetStatus && cmd != AgentCmd_GetLog && cmd != AgentCmd_PopOrder && cmd != AgentCmd_GetRecords)
+        ALOG(BL_LOG_DEBUG, "ipc", "%s cmd %u: in %u B, out %u B, rc 0x%x", s_kind[index] == K_RELAY ? "bl:link" : "pg:agent",
+             (unsigned)cmd, (unsigned)c.in_len, (unsigned)c.out_len, (unsigned)rc);
 
     reply(base, rc, out, c.out_len);
     return true;
@@ -127,9 +131,7 @@ static void serve(void *arg)
     Handle port;
     Result rc = smRegisterService(&port, smEncodeName(AGENT_SERVICE_NAME), false, MAX_SESSIONS);
     if (R_FAILED(rc)) {
-        mutexLock(&g_lock);
-        agent_log(&g_shared, "pg:agent could not be registered: PlayGuard cannot reach the agent");
-        mutexUnlock(&g_lock);
+        ALOG(BL_LOG_ERROR, "ipc", "pg:agent could not be registered (0x%x): PlayGuard cannot reach the agent", (unsigned)rc);
         return;
     }
     s_handles[0] = port;
@@ -145,9 +147,7 @@ static void serve(void *arg)
         s_slot[1] = -1;
         s_count = 2;
     } else {
-        mutexLock(&g_lock);
-        agent_log(&g_shared, "bl:link could not be registered: other homebrews keep their own connection");
-        mutexUnlock(&g_lock);
+        ALOG(BL_LOG_WARN, "ipc", "bl:link could not be registered (0x%x): other homebrews keep their own connection", (unsigned)rc);
     }
     Handle target = INVALID_HANDLE;
     for (;;) {

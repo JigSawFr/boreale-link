@@ -45,8 +45,10 @@ extern "C" {
 #define AGENT_SIZE_SYNC_RECORDS 34
 #define AGENT_VERSION_MAX  24
 #define AGENT_ORDERS_MAX   SYNC_QUEUE_MAX
-#define AGENT_LOG_LINES    200
-#define AGENT_LOG_LINE     120
+// The ring holds the lines of bl_log.h's format ("HH:MM:SS.mmm L module text"); the
+// journal file on the card keeps them whole (BL_LOG_LINE_MAX), this copy is cut.
+#define AGENT_LOG_LINES    150
+#define AGENT_LOG_LINE     160
 
 // The agent's results ("module" 412 in the Result encoding).
 #define AGENT_RC(desc)        ((uint32_t)(412u | ((uint32_t)(desc) << 9)))

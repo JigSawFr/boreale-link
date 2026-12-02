@@ -31,7 +31,8 @@ of them; this code comes from its `source/link/`.
 | `source/bl_notices.{h,c}` | `sd:/config/boreale/notices/<module>.json`, the shared bell: each homebrew's notices (to do, going on, failed, for information), already written in the console's language, each with a route that opens its homebrew at a screen (`--open=<route>`). |
 | `source/bl_updates.{h,c}` | `sd:/config/boreale/updates.conf`, the newest release of each homebrew as the last update check found it: one homebrew checks for all, at most once a day. |
 | `source/bl_latest.{h,c}` | `sd:/config/boreale/latest.conf`, what the console runs on as the agent last saw it: the newest Atmosphère, hekate, sys-patch, Nintendo firmware and Home Assistant integration, and how far the network and user clocks are from a time server. Also reads a version out of a release tag, a redirect and switchbrew's table. |
-| `source/bl_agent_conf.{h,c}` | `sd:/config/boreale/agent.conf`, the agent's own settings: `check_versions`, `check_clock` (both on by default) and `ntp_server`, with setters for a settings screen. |
+| `source/bl_agent_conf.{h,c}` | `sd:/config/boreale/agent.conf`, the agent's own settings: `check_versions`, `check_clock` (both on by default), `ntp_server`, and the journal's `log_level`, `log_max_kb`, `log_keep_files` (`schema` 2), with setters for a settings screen. |
+| `source/bl_log.{h,c}` | The journal's line format (`HH:MM:SS.mmm L module text`) and its reader (older lines still read), the levels and the zero-cost test before formatting, the write buffer, and the size-rotated file (`agent.log`, `.1` … `.N`). Host-tested (`tests/log`). |
 | `source/bl_http.{h,c}` | One HTTP/1.0 GET over a `BlIo` (plain or TLS): status, `Location`, the body in pieces. |
 | `source/bl_ntp.{h,c}` | One SNTP sample over UDP, read-only (the packet's checks are plain C). |
 | `source/bl_prefs.{h,c}` | `sd:/config/boreale/prefs.conf`, the look the homebrews share (language, theme, text size, effects, density): each follows it by default and may keep its own. |
@@ -164,11 +165,30 @@ A `bl_kv` file with a `schema`, like `link.conf`.
 for more than its broker. Both checks are on by default (no file, or a key missing): the version check reads the release pages twice a day, the clock check makes one SNTP request a day; a key set to `0` turns one off. An `agent.conf` that already says `check_versions=0` keeps it off, nothing rewrites it: set it to `1` (a homebrew's settings screen does it through `bl_agent_conf_set_*`). It only reads: the agent never sets a clock, which would reset the play time.
 
 ```
-schema=1
+schema=2
 check_versions=1         the newest Atmosphère, hekate, sys-patch, firmware and boreale-ha, every 12 h (default)
 check_clock=1            the console's clocks against a time server, every 24 h (default)
 ntp_server=pool.ntp.org   the server for the clock check
+log_level=info           the agent's journal: error, info (default) or debug
+log_max_kb=512           agent.log's size before it rotates (256-2048)
+log_keep_files=3         rotated files kept, agent.log.1 … .N (1-10)
 ```
+
+### The agent's journal
+
+`sd:/config/boreale/agent.log` holds the agent's journal, one record per line
+(`bl_log`): `10:42:07.315 I link started (host, tls)`, the time of day to the
+millisecond, the level (E, W, I, D), a short module (`link`, `ipc`, `check`,
+`clock`, `rules`, `sd`…) and the text. Warn is shown from Info up; Debug is
+offered by a homebrew only in its developer mode, and adds what the other
+levels leave out: durations, sizes, status and error codes, the state before
+and after. The level is tested before a line is formatted, so Debug costs
+nothing while the level is Info or Error. The lines are written to the card in
+groups (every 3 s at most), the file rotates at `log_max_kb` and keeps
+`log_keep_files` older ones; the agent reads the level and the limits again
+when `agent.conf` changes, within 10 s. A `schema` 1 file reads with the
+defaults and is written as `schema` 2 on the next save. The last 150 lines
+(cut at 160 characters) are also what PlayGuard reads over IPC.
 
 The agent's checks thread reads the release pages (`github.com/<repo>/releases/latest`
 redirects to the newest tag: no API, no rate limit) and switchbrew's
@@ -221,7 +241,7 @@ make test          # the host tests, with the address and undefined-behaviour sa
 the `key=value` reader with its schema and round trip; `tests/link_conf` the
 shared broker settings; `tests/app` the registry's files; `tests/cache` the
 shared cache of icons and names; `tests/prefs` the shared look;
-`tests/updates` the update check's file; `tests/latest` the agent's readings (file, version of a tag, a redirect and switchbrew's table, read in pieces); `tests/agent_conf` its settings; `tests/rules` the play timer's local rules (`rules.json`, the week to write, the agent's record); `tests/breaks` the eye-care pauses; `tests/apply` the orders for them and for the weekly budget (`break_interval`, `break_pause`, `week_budget`); `tests/http` the GET over a scripted stream (a head of several KB, a redirect, the body in pieces, failures); `tests/ntp` the SNTP packet's checks; `tests/notices` the JSON reader and
+`tests/updates` the update check's file; `tests/latest` the agent's readings (file, version of a tag, a redirect and switchbrew's table, read in pieces); `tests/agent_conf` its settings; `tests/log` the journal's lines, levels, buffer and rotation; `tests/rules` the play timer's local rules (`rules.json`, the week to write, the agent's record); `tests/breaks` the eye-care pauses; `tests/apply` the orders for them and for the weekly budget (`break_interval`, `break_pause`, `week_budget`); `tests/http` the GET over a scripted stream (a head of several KB, a redirect, the body in pieces, failures); `tests/ntp` the SNTP packet's checks; `tests/notices` the JSON reader and
 the shared bell's files; `tests/relay` the relay's module and topic rules and its
 queue of orders; `tests/session` runs the session against a fake
 broker kept in memory, with a scripted clock. CI runs them under gcc and
