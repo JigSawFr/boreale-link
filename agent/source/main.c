@@ -2308,14 +2308,16 @@ static void publish_playing_icon(void)
     snprintf(id_text, sizeof(id_text), "%016llX", (unsigned long long)id);
     snprintf(path, sizeof(path), ICON_CACHE "/%s.jpg", id_text);
     snprintf(sub, sizeof(sub), "icon/%s", id_text);
-    struct stat st;
-    if (stat(path, &st) != 0 || st.st_size < 4 || st.st_size > PLAYSTATS_ICON_MAX) {   // PlayGuard's to send
-        ALOG(BL_LOG_DEBUG, "icon", "%s: not in PlayGuard's cache (or out of bounds): PlayGuard will send it", id_text);
+    // Opened first, then measured on the open file (the file cannot change between the two).
+    FILE *f = fopen(path, "rb");
+    if (!f) {   // PlayGuard's to send
+        ALOG(BL_LOG_DEBUG, "icon", "%s: not in PlayGuard's cache (errno %d): PlayGuard will send it", id_text, errno);
         return;
     }
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        ALOG(BL_LOG_DEBUG, "icon", "%s: cannot open the cached file (errno %d)", id_text, errno);
+    struct stat st;
+    if (fstat(fileno(f), &st) != 0 || st.st_size < 4 || st.st_size > PLAYSTATS_ICON_MAX) {
+        ALOG(BL_LOG_DEBUG, "icon", "%s: cached file out of bounds: PlayGuard will send it", id_text);
+        fclose(f);
         return;
     }
     unsigned char head[2];
