@@ -53,9 +53,10 @@ static const SyncEntity ENTITIES[] = {
 
     // sensors
     // Today's play time is the play log's (every game, whoever played it);
-    // the play timer's own count, which only counts while a limit is set, is off.
-    { "used_screen_time", "sensor", SyncWrite_None, "Used screen time", "{{ value_json.timer.used_min }}", E_TOTAL E_OFF,
-      D_STATE },
+    // the play timer's own count only counts while a limit is set, so with
+    // the timer off (null) the template falls back to the log, as boreale-ha does.
+    { "used_screen_time", "sensor", SyncWrite_None, "Used screen time",
+      "{{ value_json.timer.used_min or value_json.activity_today.used_min }}", E_TOTAL E_OFF, D_STATE },
     { "used_screen_time_log", "sensor", SyncWrite_None, "Play time today", "{{ value_json.activity_today.used_min }}",
       E_TOTAL, D_ACTIVITY },
     { "screen_time_remaining", "sensor", SyncWrite_None, "Screen time remaining",
