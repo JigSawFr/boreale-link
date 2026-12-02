@@ -31,7 +31,7 @@ of them; this code comes from its `source/link/`.
 | `source/bl_notices.{h,c}` | `sd:/config/boreale/notices/<module>.json`, the shared bell: each homebrew's notices (to do, going on, failed, for information), already written in the console's language, each with a route that opens its homebrew at a screen (`--open=<route>`). |
 | `source/bl_updates.{h,c}` | `sd:/config/boreale/updates.conf`, the newest release of each homebrew as the last update check found it: one homebrew checks for all, at most once a day. |
 | `source/bl_latest.{h,c}` | `sd:/config/boreale/latest.conf`, what the console runs on as the agent last saw it: the newest Atmosphère, hekate, sys-patch, Nintendo firmware and Home Assistant integration, and how far the network and user clocks are from a time server. Also reads a version out of a release tag, a redirect and switchbrew's table. |
-| `source/bl_agent_conf.{h,c}` | `sd:/config/boreale/agent.conf`, the agent's own settings: `check_versions`, `check_clock` (the clock check on by default, the version check off) and `ntp_server`. |
+| `source/bl_agent_conf.{h,c}` | `sd:/config/boreale/agent.conf`, the agent's own settings: `check_versions`, `check_clock` (both on by default) and `ntp_server`, with setters for a settings screen. |
 | `source/bl_http.{h,c}` | One HTTP/1.0 GET over a `BlIo` (plain or TLS): status, `Location`, the body in pieces. |
 | `source/bl_ntp.{h,c}` | One SNTP sample over UDP, read-only (the packet's checks are plain C). |
 | `source/bl_prefs.{h,c}` | `sd:/config/boreale/prefs.conf`, the look the homebrews share (language, theme, text size, effects, density): each follows it by default and may keep its own. |
@@ -161,13 +161,13 @@ A `bl_kv` file with a `schema`, like `link.conf`.
 ## What the agent checks
 
 `sd:/config/boreale/agent.conf` (`bl_agent_conf`) lets the agent ask the network
-for more than its broker. The version check stays off until it is turned on; the clock check is on and makes one SNTP request a day (`check_clock=0` turns it off). It only reads: the agent never sets a clock, which would reset the play time.
+for more than its broker. Both checks are on by default (no file, or a key missing): the version check reads the release pages twice a day, the clock check makes one SNTP request a day; a key set to `0` turns one off. An `agent.conf` that already says `check_versions=0` keeps it off, nothing rewrites it: set it to `1` (a homebrew's settings screen does it through `bl_agent_conf_set_*`). It only reads: the agent never sets a clock, which would reset the play time.
 
 ```
 schema=1
-check_versions=1         the newest Atmosphère, hekate, sys-patch, firmware and boreale-ha, every 12 h
+check_versions=1         the newest Atmosphère, hekate, sys-patch, firmware and boreale-ha, every 12 h (default)
 check_clock=1            the console's clocks against a time server, every 24 h (default)
-ntp_server=pool.ntp.org
+ntp_server=pool.ntp.org   the server for the clock check
 ```
 
 The agent's checks thread reads the release pages (`github.com/<repo>/releases/latest`

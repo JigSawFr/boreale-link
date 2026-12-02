@@ -8,7 +8,8 @@
 void bl_agent_conf_defaults(BlAgentConf *c)
 {
     memset(c, 0, sizeof(*c));
-    c->check_clock = true;   // verification only (never sets a clock), once a day: on unless the file says 0
+    c->check_versions = true;   // read-only requests to GitHub and switchbrew, twice a day: on unless the file says 0
+    c->check_clock = true;      // verification only (never sets a clock), once a day: on unless the file says 0
     snprintf(c->ntp_server, sizeof(c->ntp_server), "%s", BL_AGENT_NTP_DEFAULT);
     bl_kv_file_init(&c->file, c->kept, sizeof(c->kept));
     c->file.schema = BL_AGENT_CONF_SCHEMA;
@@ -37,6 +38,17 @@ static void on_kv(void *ctx, const char *key, const char *value)
     }
 }
 
+void bl_agent_conf_set_check_versions(BlAgentConf *c, bool on) { c->check_versions = on; }
+void bl_agent_conf_set_check_clock(BlAgentConf *c, bool on) { c->check_clock = on; }
+
+bool bl_agent_conf_set_ntp_server(BlAgentConf *c, const char *host)
+{
+    if (host && !*host) host = BL_AGENT_NTP_DEFAULT;
+    if (!bl_agent_ntp_valid(host)) return false;
+    snprintf(c->ntp_server, sizeof(c->ntp_server), "%s", host);
+    return true;
+}
+
 void bl_agent_conf_parse(BlAgentConf *c, const char *text, size_t len)
 {
     bl_agent_conf_defaults(c);
@@ -51,7 +63,7 @@ bool bl_agent_conf_may_write(const BlAgentConf *c)
 size_t bl_agent_conf_write(const BlAgentConf *c, char *out, size_t cap)
 {
     const int n = snprintf(out, cap,
-        "# Boréale agent: what it may ask of the network besides its broker. The version check is off by default, the clock check on (check_clock=0 turns it off).\n"
+        "# Boréale agent: what it may ask of the network besides its broker. Both checks are on by default (a key set to 0 turns one off).\n"
         "schema=%u\ncheck_versions=%d\ncheck_clock=%d\nntp_server=%s\n",
         (unsigned)BL_AGENT_CONF_SCHEMA, c->check_versions ? 1 : 0, c->check_clock ? 1 : 0, c->ntp_server);
     if (n < 0 || (size_t)n >= cap) return 0;

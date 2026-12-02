@@ -45,7 +45,7 @@ boreale-kit's `tests/sysmodule_flow/`).
   does (not while the lower limit would stop the game in progress, on the
   same weekday a week later). The day after "no more play today", or when
   the usual limit was "no limit", it leaves the question to PlayGuard.
-- Checks, when `agent.conf` asks (the clock check is on by default, the version check off), the newest Atmosphère, hekate,
+- Checks, when `agent.conf` asks (both checks are on by default), the newest Atmosphère, hekate,
   sys-patch, firmware and Home Assistant integration, and the console's clocks
   against a time server, from a thread of its own (every 12 h and 24 h, retried
   after a failure): `latest.conf` and the `latest` and `clock` of `system`. See

@@ -1158,8 +1158,11 @@ static bool sockets_up(void)
         .tcp_rx_buf_size = 0x2000,
         .tcp_tx_buf_max_size = 0x8000,
         .tcp_rx_buf_max_size = 0x8000,
-        .udp_tx_buf_size = 0,
-        .udp_rx_buf_size = 0,
+        // SNTP is the one UDP user (one 48-byte datagram each way, a day). With
+        // no UDP buffers the network service gave the socket no room: the
+        // clock check never got an answer and latest.conf's clock stayed empty.
+        .udp_tx_buf_size = 0x400,
+        .udp_rx_buf_size = 0x800,
         // The network service's room for this process's socket buffers, taken
         // from the heap: four times their sizes, libnx's own default. Seen
         // on a console: the loop stopped twice right after the week, the
@@ -1267,7 +1270,7 @@ static void watchdog(void *arg)
 
 // ---- the checks: the newest versions and the clocks ----
 // What the app used to read when it was opened, read here every 12 h and 24 h
-// (agent.conf: the clock check on by default, the version check off): the newest Atmosphère, hekate, sys-patch and
+// (agent.conf: both checks on by default): the newest Atmosphère, hekate, sys-patch and
 // Home Assistant integration from their release pages (the redirect of
 // releases/latest, no API call and so no rate limit), the newest firmware from
 // switchbrew's System_Versions table, and the console's clocks against a time
@@ -1423,7 +1426,7 @@ static void checks_conf(BlAgentConf *conf, uint64_t *mtime)
     *mtime = m;
     static char text[1024];
     const size_t n = m ? read_file(AGENT_CONF_PATH, text, sizeof(text)) : 0;
-    bl_agent_conf_parse(conf, text, n);   // absent: the clock check on, the version check off
+    bl_agent_conf_parse(conf, text, n);   // absent: both checks on
 }
 
 static uint64_t checks_retry_ms(unsigned fails)
