@@ -17,6 +17,7 @@ void sync_conf_defaults(SyncConf *c)
     c->port = 1883;
     c->policy = SyncPolicy_Ask;
     c->publish_activity = c->publish_games = c->publish_icons = c->publish_console = c->publish_network = c->publish_hardware = true;
+    c->remote_timer_writes = c->publish_report = c->publish_serial = true;
     c->ha_discovery = true;
     c->poll_s = 30;
     copy(c->topic_prefix, sizeof(c->topic_prefix), "boreale");

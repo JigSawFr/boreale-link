@@ -76,10 +76,11 @@ typedef struct {
     char       console_id[SYNC_ID_LEN + 1];
     char       console_name[SYNC_NAME_MAX];
     SyncPolicy policy;
-    bool       remote_timer_writes;     // orders may change the play timer (unlocking with the stored PIN)
+    bool       remote_timer_writes;     // orders may change the play timer (unlocking with the stored PIN); on by default
     // What is published beside the parental controls (always): each on by
-    // default but the serial number. Off: its values are null, its documents
-    // cleared, its entities removed from Home Assistant.
+    // default, the serial number too (published only with publish_hardware).
+    // Off: its values are null, its documents cleared, its entities removed
+    // from Home Assistant.
     bool       publish_report;
     bool       publish_activity;        // play time: today, the week, the finished days, the game names
     bool       publish_games;           // the games document (the list, each one's play time)
@@ -87,7 +88,7 @@ typedef struct {
     bool       publish_console;         // power, storage, when it started (the system document)
     bool       publish_network;         // the connection, IP address, Wi-Fi (the system document)
     bool       publish_hardware;        // versions and hardware: model, firmware, Atmosphère, hekate…
-    bool       publish_serial;          // the serial number, with publish_hardware (off by default)
+    bool       publish_serial;          // the serial number, with publish_hardware
     bool       ha_discovery;            // Home Assistant MQTT discovery
     uint16_t   poll_s;                  // state refresh, 10..300
     char       topic_prefix[SYNC_PREFIX_MAX];      // "boreale"
