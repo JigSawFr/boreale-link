@@ -402,7 +402,7 @@ static bool module_read(void)
     if (n) bl_app_parse(&app, g_text, n);
     // Kept even when the module is off (the app is installed, only its .nro or
     // `publish` says otherwise); a read that failed keeps the last one.
-    if (n && app.version[0]) snprintf(g_conf_app_version, sizeof(g_conf_app_version), "%s", app.version);
+    if (n && app.version[0]) snprintf(g_conf_app_version, sizeof(g_conf_app_version), "%.*s", AGENT_VERSION_MAX - 1, app.version);
     if (!bl_app_unlocks(&app)) return false;
     snprintf(path, sizeof(path), "sdmc:/%s", app.nro);
     return exists(path);
