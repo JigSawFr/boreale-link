@@ -18,7 +18,8 @@ int sync_played_today_min(const PtState *pt, int weekday)
     if (limit == PT_DAY_NOLIMIT) return -1;
     if (pt->restricted_valid && pt->restricted) return limit;
     if (!pt->remaining_valid || pt->remaining_ns == 0) return -1;
-    const uint64_t left = pt->remaining_ns / 60000000000ULL;
+    // The same rounding as remaining_min, so that the two add up to the limit.
+    const uint64_t left = (pt->remaining_ns + 30000000000ULL) / 60000000000ULL;
     return left >= limit ? 0 : (int)(limit - left);
 }
 
