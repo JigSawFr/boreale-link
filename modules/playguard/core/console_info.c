@@ -120,19 +120,89 @@ static void read_battery(ConsoleLive *out)
     stage_end();
 }
 
+// ---- omm, bounded ----
+// omm can stay silent around a sleep, for minutes (19 min seen, 2026-12-02:
+// every other figure, psm, ts and nifm, aged with it, as the read of the
+// console is one pass). A call stuck in a service cannot be cancelled, so it
+// runs on a thread of its own and the pass waits for it OMM_WAIT_MS at most:
+// past that the last answer stays (the figure is older, not lost), the call
+// goes on in the background, and no new one starts until it returns.
+// g_omm_state: 0 idle, 1 running, 2 answered (to collect).
+#define OMM_WAIT_MS 2000
+static Thread g_omm_thread;
+static volatile int g_omm_state;
+static volatile int g_omm_answer = -1;      // 0 handheld, 1 docked, -1 no answer
+static volatile u64 g_omm_took_ms;
+static int g_omm_last = -1;                 // the last answer that came
+static bool g_omm_abandoned;                // the pass stopped waiting for this call
+
+static void omm_worker(void *arg)
+{
+    (void)arg;
+    const u64 t0 = armGetSystemTick();
+    int answer = -1;
+    Service omm;
+    if (OK(smGetService(&omm, "omm"))) {
+        u8 mode = 0xFF;
+        if (OK(serviceDispatchOut(&omm, 0, mode)) && mode <= 1) answer = mode;   // GetOperationMode: 1 console
+        serviceClose(&omm);
+    }
+    g_omm_answer = answer;
+    g_omm_took_ms = armTicksToNs(armGetSystemTick() - t0) / 1000000ULL;
+    __atomic_store_n(&g_omm_state, 2, __ATOMIC_RELEASE);
+}
+
+// Takes the answer of a finished call and frees its thread.
+static void omm_collect(void)
+{
+    threadWaitForExit(&g_omm_thread);
+    threadClose(&g_omm_thread);
+    const u64 ms = g_omm_took_ms;
+    if (g_omm_answer >= 0) g_omm_last = g_omm_answer;
+    if (g_omm_abandoned) {
+        BL_TRACE(BL_LOG_WARN, "read", "omm (operation mode) answered after %u ms (%d)", (unsigned)ms, g_omm_answer);
+        if (g_slow && ms >= g_slow_ms) g_slow("omm (operation mode)", (uint32_t)ms);
+    } else {
+        BL_TRACE(ms >= 250 ? BL_LOG_DEBUG : BL_LOG_VERBOSE, "read", "omm (operation mode): %u ms, answer %d", (unsigned)ms, g_omm_answer);
+    }
+    g_omm_abandoned = false;
+    __atomic_store_n(&g_omm_state, 0, __ATOMIC_RELAXED);
+}
+
+// The operation mode: 1 docked, 0 handheld, -1 unknown (never answered).
+static int omm_read(void)
+{
+    if (__atomic_load_n(&g_omm_state, __ATOMIC_ACQUIRE) == 2) omm_collect();
+    if (__atomic_load_n(&g_omm_state, __ATOMIC_ACQUIRE) == 1) {
+        BL_TRACE(BL_LOG_DEBUG, "read", "omm (operation mode) still has not answered: last value %d kept", g_omm_last);
+        return g_omm_last;
+    }
+    __atomic_store_n(&g_omm_state, 1, __ATOMIC_RELAXED);
+    if (R_FAILED(threadCreate(&g_omm_thread, omm_worker, NULL, NULL, 0x2000, 0x30, -2)) || R_FAILED(threadStart(&g_omm_thread))) {
+        BL_TRACE(BL_LOG_WARN, "read", "omm (operation mode): its thread did not start, the last value %d is kept", g_omm_last);
+        __atomic_store_n(&g_omm_state, 0, __ATOMIC_RELAXED);
+        return g_omm_last;
+    }
+    for (int waited = 0; waited < OMM_WAIT_MS; waited += 10) {
+        if (__atomic_load_n(&g_omm_state, __ATOMIC_ACQUIRE) == 2) {
+            omm_collect();
+            return g_omm_last;
+        }
+        svcSleepThread(10000000ULL);
+    }
+    g_omm_abandoned = true;
+    BL_TRACE(BL_LOG_WARN, "read", "omm (operation mode) did not answer within %u ms: last value %d kept, the call goes on in the background",
+             (unsigned)OMM_WAIT_MS, g_omm_last);
+    return g_omm_last;
+}
+
 static void read_dock(ConsoleLive *out)
 {
     // Docked: the operation mode omm keeps (what the dock says, the console
     // asleep in it too; the applet's is not there for a sysmodule), else the
     // boost performance mode (docked and awake only).
-    stage_begin("omm (operation mode)");
-    Service omm;
-    if (OK(smGetService(&omm, "omm"))) {
-        u8 mode = 0xFF;
-        if (OK(serviceDispatchOut(&omm, 0, mode)) && mode <= 1) out->docked = mode;   // GetOperationMode: 1 console
-        serviceClose(&omm);
-    }
-    stage_end();
+    const int mode = omm_read();
+    if (mode >= 0) out->docked = mode;
     if (out->docked >= 0) return;
     stage_begin("apm (performance mode)");
     if (OK(apmInitialize())) {
