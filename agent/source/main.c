@@ -590,6 +590,19 @@ static bool profile_days(void *ctx, const char *name, uint16_t days[7]);
 
 static void readings_nickname(char out[0x80]);
 
+// PlayGuard's version as its last session said it (kept after it closes);
+// the state and the system documents both publish it.
+static char g_app_version[AGENT_VERSION_MAX];
+
+static const char *remember_app_version(void)
+{
+    mutexLock(&g_lock);
+    if (g_shared.app_session && g_shared.app_version[0])
+        snprintf(g_app_version, sizeof(g_app_version), "%s", g_shared.app_version);
+    mutexUnlock(&g_lock);
+    return g_app_version[0] ? g_app_version : NULL;
+}
+
 static size_t own_state(char *out, size_t cap)
 {
     static PctlStatus st;
@@ -627,7 +640,7 @@ static size_t own_state(char *out, size_t cap)
     s.conf = &g_conf;
     s.sys = &si;
     s.nickname = nickname;
-    s.app_version = NULL;
+    s.app_version = remember_app_version();
     s.agent_version = AGENT_VERSION;
     s.read_only = !may_write();
     s.status = &st;
@@ -1041,7 +1054,6 @@ static void readings_nickname(char out[0x80])
 // The system document: the console as last read, PlayGuard's version as its
 // last session said it, the serial number only when sync.conf's
 // publish_serial asks for it.
-static char g_app_version[AGENT_VERSION_MAX];
 static SyncDevice g_device;   // the console as the last system document read it
 
 static size_t host_system(void *ctx, char *out, size_t cap)
@@ -1059,10 +1071,7 @@ static size_t host_system(void *ctx, char *out, size_t cap)
     memcpy(hekate, g_hekate_cache, sizeof(hekate));
     mutexUnlock(&g_lock);
     sync_device_of(&si, &live, &g_device);
-    mutexLock(&g_lock);
-    if (g_shared.app_session && g_shared.app_version[0])
-        snprintf(g_app_version, sizeof(g_app_version), "%s", g_shared.app_version);
-    mutexUnlock(&g_lock);
+    const char *app_version = remember_app_version();
     u64 now = 0;
     time_local_now(&now, NULL);
     const struct mallinfo mi = mallinfo();
@@ -1073,7 +1082,7 @@ static size_t host_system(void *ctx, char *out, size_t cap)
     const bool checks = g_checks_on;
     if (checks) latest = g_latest;
     mutexUnlock(&g_lock);
-    SyncSystem s = { now, &si, &live, &sd, &nand, hekate, g_app_version[0] ? g_app_version : NULL, AGENT_VERSION,
+    SyncSystem s = { now, &si, &live, &sd, &nand, hekate, app_version, AGENT_VERSION,
                      g_conf.publish_serial && g_nro.serial[0] ? g_nro.serial : NULL, &g_conf, &health,
                      checks ? &latest : NULL };
     return sync_system_build(&s, out, cap);

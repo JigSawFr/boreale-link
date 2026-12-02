@@ -112,6 +112,9 @@ const char *sync_blocked_by(const SyncSnapshot *s)
 {
     const PtState *pt = s->timer;
     if (!pt || !pt->fw_supported || !pt->restricted_valid || !pt->restricted) return NULL;
+    // The console keeps 1455 true for a day whose limit is 0 even with the
+    // timer off: nothing blocks play then, but a bedtime still can.
+    const bool timer_off = pt->enabled_valid && !pt->enabled;
     if (pt->bedtime_valid && pt->bedtime_enabled && s->local_min_ok) {
         const int start = pt->bedtime_hour * 60 + pt->bedtime_minute;
         const int wd = s->weekday;
@@ -120,7 +123,7 @@ const char *sync_blocked_by(const SyncSnapshot *s)
         else if (pt->valid && wd >= 0 && wd <= 6 && pt->bed[wd].on) end = pt->bed[wd].end_hour * 60 + pt->bed[wd].end_minute;
         if (s->local_min >= start || s->local_min < end) return "bedtime";
     }
-    return "limit";
+    return timer_off ? NULL : "limit";
 }
 
 bool sync_remaining_min(const SyncSnapshot *s, int64_t *left)
@@ -153,7 +156,7 @@ static void timer(BlJson *j, const SyncSnapshot *s)
     bl_json_kbool(j, "supported", pt ? pt->fw_supported : false);
     bl_json_kbool_or_null(j, "enabled", enabled_ok, enabled_ok && pt->enabled);
     bl_json_kbool_or_null(j, "limit_reached", pt && pt->fw_supported && pt->restricted_valid,
-                            pt && pt->restricted);
+                            pt && pt->restricted && sync_blocked_by(s) != NULL);
     bl_json_kstr_or_null(j, "blocked_by", sync_blocked_by(s));
 
     bl_json_key(j, "limits");
