@@ -1970,10 +1970,25 @@ static void rules_tick(uint64_t now, bool app_session)
             view.week_known = true;
             view.played_min = (int)(wp.played_week_s / 60);
             view.left_min = wp.left_min;
+            // Each account's share of the week: the play log's days from the week's first date to today.
+            int back = -1;
+            if (g_activity_ok && g_n_accounts != SIZE_MAX && date[0] && wp.week_start[0] && sync_week_date_diff(wp.week_start, date, &back) &&
+                back >= 0 && back < 7) {
+                view.accounts_known = true;
+                view.n_accounts = g_n_accounts < SYNC_WEEK_ACCOUNTS ? g_n_accounts : SYNC_WEEK_ACCOUNTS;
+                for (size_t i = 0; i < view.n_accounts; i++) {
+                    view.accounts[i].uid[0] = g_accounts[i].uid[0];
+                    view.accounts[i].uid[1] = g_accounts[i].uid[1];
+                    for (int k = 0; k <= back; k++) view.accounts[i].seconds += g_accounts[i].day_s[k];
+                }
+            }
+            ALOG(BL_LOG_DEBUG, "week", "accounts: %s (%u account(s), %d day(s) of the week so far)", view.accounts_known ? "known" : "not known",
+                 (unsigned)view.n_accounts, back + 1);
         }
         ALOG(BL_LOG_VERBOSE, "week", "view: %s, played %d min, %d min left", view.week_known ? "known" : "unknown", view.played_min, view.left_min);
         if (view.week_known != g_week_view.week_known || view.played_min != g_week_view.played_min ||
-            view.left_min != g_week_view.left_min) {
+            view.left_min != g_week_view.left_min || view.accounts_known != g_week_view.accounts_known ||
+            view.n_accounts != g_week_view.n_accounts || memcmp(view.accounts, g_week_view.accounts, sizeof(view.accounts))) {
             g_week_view = view;
             sync_engine_state_changed(&g_engine);
         }

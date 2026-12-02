@@ -231,6 +231,13 @@ static void breaks(BlJson *j, const SyncSnapshot *s)
     bl_json_obj_end(j);
 }
 
+static void uid_hex(BlJson *j, const uint64_t uid[2])
+{
+    char t[33];
+    snprintf(t, sizeof(t), "%016llX%016llX", (unsigned long long)uid[0], (unsigned long long)uid[1]);
+    bl_json_str(j, t);
+}
+
 // `week`: budget_min 0 is "no weekly budget"; what was played and what is left
 // are null without one, or while the week cannot be told (no date, no reading).
 static void week(BlJson *j, const SyncSnapshot *s)
@@ -242,6 +249,21 @@ static void week(BlJson *j, const SyncSnapshot *s)
     const bool known = w && w->enabled && w->week_known;
     bl_json_kint_or_null(j, "played_min", known, known ? w->played_min : 0);
     bl_json_kint_or_null(j, "left_min", known, known ? w->left_min : 0);
+    // Each account's time since the week began (uid as in activity's per_account); null while not worked out.
+    bl_json_key(j, "accounts");
+    if (known && w->accounts_known) {
+        bl_json_arr(j);
+        for (size_t i = 0; i < w->n_accounts; i++) {
+            bl_json_obj(j);
+            bl_json_key(j, "uid");
+            uid_hex(j, w->accounts[i].uid);
+            bl_json_kint(j, "played_min", (w->accounts[i].seconds + 30) / 60);
+            bl_json_obj_end(j);
+        }
+        bl_json_arr_end(j);
+    } else {
+        bl_json_null(j);
+    }
     bl_json_obj_end(j);
 }
 
@@ -310,13 +332,6 @@ size_t sync_state_build(const SyncSnapshot *s, char *out, size_t cap)
     bl_json_arr_end(&j);
     bl_json_obj_end(&j);
     return bl_json_end(&j);
-}
-
-static void uid_hex(BlJson *j, const uint64_t uid[2])
-{
-    char t[33];
-    snprintf(t, sizeof(t), "%016llX%016llX", (unsigned long long)uid[0], (unsigned long long)uid[1]);
-    bl_json_str(j, t);
 }
 
 size_t sync_activity_build(const SyncActivity *a, char *out, size_t cap)
