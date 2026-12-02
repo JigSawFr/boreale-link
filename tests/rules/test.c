@@ -67,7 +67,7 @@ static void test_breaks_parse(void)
     CHECK(r.valid && r.breaks.enabled && r.breaks.interval_min == 45 && r.breaks.pause_min == 10);   // key order free, unknown key skipped
     // Unusable settings are off and never spoil the week.
     const char *bad[] = {
-        "{\"interval\":30}", "{\"pause\":5}", "{\"interval\":4,\"pause\":1}", "{\"interval\":241,\"pause\":5}",
+        "{\"interval\":30}", "{\"pause\":5}", "{\"interval\":1,\"pause\":1}", "{\"interval\":241,\"pause\":5}",
         "{\"interval\":30,\"pause\":0}", "{\"interval\":30,\"pause\":61}", "{\"interval\":10,\"pause\":10}",
         "{\"interval\":\"30\",\"pause\":5}", "{\"interval\":30.5,\"pause\":5}", "[30,5]", "7",
     };

@@ -22,7 +22,7 @@
 extern "C" {
 #endif
 
-#define SYNC_BREAKS_MIN_INTERVAL 5     // minutes of play in a row, least and most
+#define SYNC_BREAKS_MIN_INTERVAL 2     // minutes of play in a row, least and most (PlayGuard offers under 5 only in developer mode)
 #define SYNC_BREAKS_MAX_INTERVAL 240
 #define SYNC_BREAKS_MIN_PAUSE    1     // minutes of rest, least and most
 #define SYNC_BREAKS_MAX_PAUSE    60
