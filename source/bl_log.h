@@ -5,14 +5,15 @@
 //
 //     HH:MM:SS.mmm L module text        10:42:07.315 I link connected (tls, 48 ms)
 //
-// L is E, W, I or D; module is a short word without spaces (net, link, ipc,
+// L is E, W, I, D or V; module is a short word without spaces (net, link, ipc,
 // clock, rules…), at most BL_LOG_MODULE_MAX - 1 characters. A line of the
 // older format ("HH:MM:SS text") still reads: it is an Info line with no
 // module. The time is the console's local time; "--:--:--.---" while unknown.
 //
-// Levels run Error < Warn < Info < Debug. A threshold (agent.conf's
-// `log_level`: error, info or debug) lets a line through when its level is at
-// or below it: Warn comes with Info, never alone. BL_LOG_ON is one integer
+// Levels run Error < Warn < Info < Debug < Verbose. A threshold (agent.conf's
+// `log_level`: error, warn, info, debug or verbose) lets a line through when
+// its level is at or below it. Debug and Verbose are for the developer mode:
+// the app writes them only while it is on (the agent does not know it). BL_LOG_ON is one integer
 // comparison, to be written before any formatting, so a refused line costs
 // nothing:
 //
@@ -38,6 +39,7 @@ typedef enum {
     BL_LOG_WARN  = 1,
     BL_LOG_INFO  = 2,
     BL_LOG_DEBUG = 3,
+    BL_LOG_VERBOSE = 4,
 } BlLogLevel;
 
 #define BL_LOG_ON(threshold, level) ((int)(level) <= (int)(threshold))
@@ -53,9 +55,9 @@ typedef enum {
 #define BL_LOG_KEEP_MAX     10
 #define BL_LOG_KEEP_DEFAULT 3
 
-char        bl_log_level_char(BlLogLevel level);          // 'E', 'W', 'I', 'D'
-const char *bl_log_level_name(BlLogLevel level);          // "error", "warn", "info", "debug"
-// The settable thresholds only: "error", "info" and "debug" (case-insensitive).
+char        bl_log_level_char(BlLogLevel level);          // 'E', 'W', 'I', 'D', 'V'
+const char *bl_log_level_name(BlLogLevel level);          // "error", "warn", "info", "debug", "verbose"
+// The five thresholds: "error", "warn" (or "warning"), "info", "debug" and "verbose" (case-insensitive).
 bool        bl_log_level_parse(const char *name, BlLogLevel *out);
 uint32_t    bl_log_clamp_kb(uint32_t kb);
 uint32_t    bl_log_clamp_keep(uint32_t n);

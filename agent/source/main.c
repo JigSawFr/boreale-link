@@ -1872,7 +1872,7 @@ static void reload(bool force)
     const bool conf_changed = force || mtime_of(CONF_PATH) != g_conf_mtime || mtime_of(LINK_PATH) != g_link_mtime;
     const SyncConf before = g_conf;
     if (conf_changed) load_conf();
-    ALOG(BL_LOG_DEBUG, "conf", "reload%s: %s", force ? " (asked)" : "", conf_changed ? "sync.conf or link.conf changed" : "nothing changed");
+    ALOG(BL_LOG_VERBOSE, "conf", "reload%s: %s", force ? " (asked)" : "", conf_changed ? "sync.conf or link.conf changed" : "nothing changed");
     if (force || mtime_of(NRO_STATE) != g_nro_mtime) {
         // PlayGuard saved (it adopts the agent's records first): its view wins.
         const size_t n = read_file(NRO_STATE, g_text, sizeof(g_text));

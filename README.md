@@ -169,7 +169,7 @@ schema=2
 check_versions=1         the newest Atmosphère, hekate, sys-patch, firmware and boreale-ha, every 12 h (default)
 check_clock=1            the console's clocks against a time server, every 24 h (default)
 ntp_server=pool.ntp.org   the server for the clock check
-log_level=info           the agent's journal: error, info (default) or debug
+log_level=info           the agent's journal: error, warn, info (default), debug or verbose
 log_max_kb=512           agent.log's size before it rotates (256-2048)
 log_keep_files=3         rotated files kept, agent.log.1 … .N (1-10)
 ```
