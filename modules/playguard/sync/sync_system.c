@@ -94,9 +94,9 @@ size_t sync_system_build(const SyncSystem *s, char *out, size_t cap)
             bl_json_obj(&j);
             bl_json_kint_or_null(&j, "checked", known, l->clock_checked);
             // A clock that could not be read (its code, clock_*_rc) is null, the other still tells.
-            const bool net = known && !l->clock_network_rc, usr = known && !l->clock_user_rc;
-            bl_json_kint_or_null(&j, "network_drift_s", net, l->clock_network);   // + : the console is ahead
-            bl_json_kint_or_null(&j, "user_drift_s", usr, l->clock_user);
+            const bool net_ok = known && !l->clock_network_rc, usr_ok = known && !l->clock_user_rc;
+            bl_json_kint_or_null(&j, "network_drift_s", net_ok, l->clock_network);   // + : the console is ahead
+            bl_json_kint_or_null(&j, "user_drift_s", usr_ok, l->clock_user);
             char net_err[16], usr_err[16];
             snprintf(net_err, sizeof(net_err), "0x%x", (unsigned)l->clock_network_rc);
             snprintf(usr_err, sizeof(usr_err), "0x%x", (unsigned)l->clock_user_rc);
