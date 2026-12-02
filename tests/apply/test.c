@@ -22,7 +22,8 @@ static void test_interval(void)
     CHECK(parse("break_interval", "0", &in) == SyncReason_None && in.minutes == 0);   // no pauses
     CHECK(parse("break_interval", "5", &in) == SyncReason_None);
     CHECK(parse("break_interval", "240", &in) == SyncReason_None);
-    CHECK(parse("break_interval", "4", &in) == SyncReason_OutOfRange);
+    CHECK(parse("break_interval", "2", &in) == SyncReason_None);
+    CHECK(parse("break_interval", "1", &in) == SyncReason_OutOfRange);
     CHECK(parse("break_interval", "241", &in) == SyncReason_OutOfRange);
     CHECK(parse("break_interval", "-5", &in) == SyncReason_Invalid);
     CHECK(parse("break_interval", "30.5", &in) == SyncReason_Invalid);

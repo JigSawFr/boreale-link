@@ -14,11 +14,11 @@ static void test_valid(void)
 {
     SyncBreaks b = { true, 30, 5 };
     CHECK(sync_breaks_valid(&b));
-    b = (SyncBreaks){ true, 5, 1 };
+    b = (SyncBreaks){ true, 2, 1 };
     CHECK(sync_breaks_valid(&b));
     b = (SyncBreaks){ true, 240, 60 };
     CHECK(sync_breaks_valid(&b));
-    b = (SyncBreaks){ true, 4, 1 };
+    b = (SyncBreaks){ true, 1, 1 };
     CHECK(!sync_breaks_valid(&b));
     b = (SyncBreaks){ true, 241, 5 };
     CHECK(!sync_breaks_valid(&b));
