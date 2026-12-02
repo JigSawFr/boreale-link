@@ -14,6 +14,7 @@ char bl_log_level_char(BlLogLevel level)
     case BL_LOG_ERROR: return 'E';
     case BL_LOG_WARN:  return 'W';
     case BL_LOG_DEBUG: return 'D';
+    case BL_LOG_VERBOSE: return 'V';
     default:           return 'I';
     }
 }
@@ -24,6 +25,7 @@ const char *bl_log_level_name(BlLogLevel level)
     case BL_LOG_ERROR: return "error";
     case BL_LOG_WARN:  return "warn";
     case BL_LOG_DEBUG: return "debug";
+    case BL_LOG_VERBOSE: return "verbose";
     default:           return "info";
     }
 }
@@ -39,8 +41,10 @@ bool bl_log_level_parse(const char *name, BlLogLevel *out)
 {
     if (!name) return false;
     if (iequals(name, "error")) *out = BL_LOG_ERROR;
+    else if (iequals(name, "warn") || iequals(name, "warning")) *out = BL_LOG_WARN;
     else if (iequals(name, "info")) *out = BL_LOG_INFO;
     else if (iequals(name, "debug")) *out = BL_LOG_DEBUG;
+    else if (iequals(name, "verbose")) *out = BL_LOG_VERBOSE;
     else return false;
     return true;
 }
@@ -117,8 +121,8 @@ bool bl_log_parse(const char *line, BlLogLine *out)
     if (*p != ' ') return false;
     p++;
     // The new format: a level letter, a module, then the text.
-    if ((*p == 'E' || *p == 'W' || *p == 'I' || *p == 'D') && p[1] == ' ' && line[8] == '.') {
-        out->level = *p == 'E' ? BL_LOG_ERROR : *p == 'W' ? BL_LOG_WARN : *p == 'D' ? BL_LOG_DEBUG : BL_LOG_INFO;
+    if ((*p == 'E' || *p == 'W' || *p == 'I' || *p == 'D' || *p == 'V') && p[1] == ' ' && line[8] == '.') {
+        out->level = *p == 'E' ? BL_LOG_ERROR : *p == 'W' ? BL_LOG_WARN : *p == 'D' ? BL_LOG_DEBUG : *p == 'V' ? BL_LOG_VERBOSE : BL_LOG_INFO;
         p += 2;
         size_t k = 0;
         while (*p && *p != ' ' && k < sizeof(out->module) - 1) out->module[k++] = *p++;

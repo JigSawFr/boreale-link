@@ -16,13 +16,18 @@ static void test_levels(void)
     CHECK(bl_log_level_parse("error", &l) && l == BL_LOG_ERROR);
     CHECK(bl_log_level_parse("Info", &l) && l == BL_LOG_INFO);
     CHECK(bl_log_level_parse("DEBUG", &l) && l == BL_LOG_DEBUG);
-    CHECK(!bl_log_level_parse("warn", &l) && !bl_log_level_parse("", &l) && !bl_log_level_parse(NULL, &l));
-    // Warn comes with Info, never with Error alone; Debug shows everything.
+    CHECK(bl_log_level_parse("Warn", &l) && l == BL_LOG_WARN && bl_log_level_parse("warning", &l) && l == BL_LOG_WARN);
+    CHECK(bl_log_level_parse("VERBOSE", &l) && l == BL_LOG_VERBOSE);
+    CHECK(!bl_log_level_parse("trace", &l) && !bl_log_level_parse("", &l) && !bl_log_level_parse(NULL, &l));
+    CHECK(!strcmp(bl_log_level_name(BL_LOG_WARN), "warn") && !strcmp(bl_log_level_name(BL_LOG_VERBOSE), "verbose"));
+    // Each threshold lets through its own level and the ones below; Verbose shows everything.
+    CHECK(BL_LOG_ON(BL_LOG_WARN, BL_LOG_WARN) && BL_LOG_ON(BL_LOG_WARN, BL_LOG_ERROR) && !BL_LOG_ON(BL_LOG_WARN, BL_LOG_INFO));
+    CHECK(BL_LOG_ON(BL_LOG_VERBOSE, BL_LOG_VERBOSE) && BL_LOG_ON(BL_LOG_VERBOSE, BL_LOG_DEBUG) && !BL_LOG_ON(BL_LOG_DEBUG, BL_LOG_VERBOSE));
     CHECK(BL_LOG_ON(BL_LOG_ERROR, BL_LOG_ERROR) && !BL_LOG_ON(BL_LOG_ERROR, BL_LOG_WARN));
     CHECK(BL_LOG_ON(BL_LOG_INFO, BL_LOG_WARN) && BL_LOG_ON(BL_LOG_INFO, BL_LOG_INFO) && !BL_LOG_ON(BL_LOG_INFO, BL_LOG_DEBUG));
     CHECK(BL_LOG_ON(BL_LOG_DEBUG, BL_LOG_DEBUG));
     CHECK(bl_log_level_char(BL_LOG_ERROR) == 'E' && bl_log_level_char(BL_LOG_WARN) == 'W' &&
-          bl_log_level_char(BL_LOG_INFO) == 'I' && bl_log_level_char(BL_LOG_DEBUG) == 'D');
+          bl_log_level_char(BL_LOG_INFO) == 'I' && bl_log_level_char(BL_LOG_DEBUG) == 'D' && bl_log_level_char(BL_LOG_VERBOSE) == 'V');
     CHECK(bl_log_clamp_kb(0) == 256 && bl_log_clamp_kb(1000) == 1000 && bl_log_clamp_kb(9999) == 2048);
     CHECK(bl_log_clamp_keep(0) == 1 && bl_log_clamp_keep(4) == 4 && bl_log_clamp_keep(50) == 10);
 }
@@ -35,6 +40,8 @@ static void test_format_parse(void)
     BlLogLine p;
     CHECK(bl_log_parse(line, &p) && p.time_known && p.h == 10 && p.m == 42 && p.s == 7 && p.ms == 315 &&
           p.level == BL_LOG_DEBUG && !strcmp(p.module, "link") && !strcmp(p.text, "took 48 ms"));
+    bl_log_format(line, sizeof(line), true, 1, 2, 3, 4, BL_LOG_VERBOSE, "ipc", "cmd 7");
+    CHECK(!strcmp(line, "01:02:03.004 V ipc cmd 7") && bl_log_parse(line, &p) && p.level == BL_LOG_VERBOSE && !strcmp(p.module, "ipc"));
 
     // No module, a module with a space, a module too long, an unknown time.
     bl_log_format(line, sizeof(line), true, 0, 0, 0, 0, BL_LOG_ERROR, NULL, "x");

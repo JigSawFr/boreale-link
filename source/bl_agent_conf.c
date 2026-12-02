@@ -65,7 +65,7 @@ bool bl_agent_conf_set_ntp_server(BlAgentConf *c, const char *host)
 
 bool bl_agent_conf_set_log_level(BlAgentConf *c, BlLogLevel level)
 {
-    if (level != BL_LOG_ERROR && level != BL_LOG_INFO && level != BL_LOG_DEBUG) return false;
+    if ((int)level < BL_LOG_ERROR || (int)level > BL_LOG_VERBOSE) return false;
     c->log_level = level;
     return true;
 }

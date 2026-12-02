@@ -118,7 +118,7 @@ static bool handle(s32 index)
     }
     // Polling commands stay out: they come every second and say nothing.
     if (cmd != AgentCmd_GetStatus && cmd != AgentCmd_GetLog && cmd != AgentCmd_PopOrder && cmd != AgentCmd_GetRecords)
-        ALOG(BL_LOG_DEBUG, "ipc", "%s cmd %u: in %u B, out %u B, rc 0x%x", s_kind[index] == K_RELAY ? "bl:link" : "pg:agent",
+        ALOG(BL_LOG_VERBOSE, "ipc", "%s cmd %u: in %u B, out %u B, rc 0x%x", s_kind[index] == K_RELAY ? "bl:link" : "pg:agent",
              (unsigned)cmd, (unsigned)c.in_len, (unsigned)c.out_len, (unsigned)rc);
 
     reply(base, rc, out, c.out_len);

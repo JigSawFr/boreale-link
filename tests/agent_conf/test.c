@@ -91,14 +91,17 @@ static void test_log_keys(void)
     // Out of range: the nearest limit. Not a number or not a level: the default stays.
     const char *odd = "log_max_kb=10\nlog_keep_files=99\nlog_level=warn\n";
     bl_agent_conf_parse(&c, odd, strlen(odd));
-    CHECK(c.log_max_kb == BL_LOG_KB_MIN && c.log_keep_files == BL_LOG_KEEP_MAX && c.log_level == BL_LOG_INFO);
-    const char *junk = "log_max_kb=big\nlog_keep_files=0x4\nlog_level=verbose\nlog_max_kb=99999999999\n";
+    CHECK(c.log_max_kb == BL_LOG_KB_MIN && c.log_keep_files == BL_LOG_KEEP_MAX && c.log_level == BL_LOG_WARN);
+    const char *junk = "log_max_kb=big\nlog_keep_files=0x4\nlog_level=trace\nlog_max_kb=99999999999\n";
     bl_agent_conf_parse(&c, junk, strlen(junk));
     CHECK(c.log_max_kb == BL_LOG_KB_MAX && c.log_keep_files == BL_LOG_KEEP_DEFAULT && c.log_level == BL_LOG_INFO);
 
     // The setters.
     CHECK(bl_agent_conf_set_log_level(&c, BL_LOG_ERROR) && c.log_level == BL_LOG_ERROR);
-    CHECK(!bl_agent_conf_set_log_level(&c, BL_LOG_WARN) && c.log_level == BL_LOG_ERROR);
+    CHECK(bl_agent_conf_set_log_level(&c, BL_LOG_WARN) && c.log_level == BL_LOG_WARN);
+    CHECK(bl_agent_conf_set_log_level(&c, BL_LOG_VERBOSE) && c.log_level == BL_LOG_VERBOSE);
+    CHECK(!bl_agent_conf_set_log_level(&c, (BlLogLevel)5) && c.log_level == BL_LOG_VERBOSE);
+    bl_agent_conf_set_log_level(&c, BL_LOG_ERROR);
     bl_agent_conf_set_log_rotation(&c, 1, 0);
     CHECK(c.log_max_kb == BL_LOG_KB_MIN && c.log_keep_files == BL_LOG_KEEP_MIN);
 

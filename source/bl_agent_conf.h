@@ -11,7 +11,7 @@
 //                                 boreale-ha (GitHub, switchbrew) every 12 h → latest.conf (default)
 //     check_clock=1               compare the clocks with a time server every 24 h → latest.conf (default)
 //     ntp_server=pool.ntp.org     the server for check_clock
-//     log_level=info              the agent's journal: error, info (default) or debug
+//     log_level=info              the agent's journal: error, warn, info (default), debug or verbose
 //     log_max_kb=512              size of agent.log before it rotates (256-2048)
 //     log_keep_files=3            rotated files kept, agent.log.1 … .N (1-10)
 //
@@ -52,7 +52,7 @@ typedef struct {
     bool     check_versions;
     bool     check_clock;
     char     ntp_server[BL_AGENT_NTP_MAX];
-    BlLogLevel log_level;       // Error, Info or Debug
+    BlLogLevel log_level;       // Error, Warn, Info, Debug or Verbose
     uint32_t log_max_kb;
     uint32_t log_keep_files;
     BlKvFile file;
