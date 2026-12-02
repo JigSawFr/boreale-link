@@ -67,6 +67,7 @@ typedef struct {
     const char        *nickname;        // System Settings' console nickname (its name when sync.conf names none); NULL unknown
     const char        *app_version;     // NULL or "": unknown
     const char        *agent_version;   // NULL or "": no agent
+    const char        *agent_build;     // NULL or "": unknown (the full build: version, dev suffix, commit)
     bool               read_only;
 
     const PctlStatus  *status;          // NULL: not read

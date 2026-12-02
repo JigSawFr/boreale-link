@@ -44,6 +44,7 @@ typedef struct {
     const SyncConf     *conf;            // what is published (publish_*); NULL: everything
     const SyncAgentHealth *health;       // NULL: not an agent
     const BlLatest     *latest;          // the agent's version and clock checks (latest.conf); NULL: none made
+    const char         *agent_build;     // the agent's full build (version, dev suffix, commit); NULL or "": unknown
 } SyncSystem;
 
 size_t sync_system_build(const SyncSystem *s, char *out, size_t cap);

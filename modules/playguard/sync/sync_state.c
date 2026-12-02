@@ -83,6 +83,7 @@ static void console(BlJson *j, const SyncSnapshot *s)
     version(j, "atmosphere", versions, true);
     bl_json_kstr_or_null(j, "app_version", s->app_version);
     bl_json_kstr_or_null(j, "agent_version", s->agent_version);
+    bl_json_kstr_or_null(j, "agent_build", s->agent_build);
     bl_json_kbool_or_null(j, "emummc", s->sys && s->sys->emummc_valid, s->sys && s->sys->emummc);
     bl_json_kbool(j, "read_only", s->read_only);
     bl_json_obj_end(j);

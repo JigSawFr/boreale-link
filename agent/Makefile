@@ -10,6 +10,9 @@
 # carry the kit, so a build of its own (ci.yml, a release) fetches it at agent/KIT_REF; dist.sh makes the release's files.
 #
 # AGENT_VERSION: the version the app shows for it (the app passes its own).
+# AGENT_BUILD: the full build, what tells two builds of one version apart: a
+# dev suffix, a commit (the app passes its own; "1.4.0-dev.5+a1b2c3d"). Without
+# it, the commit of this library's checkout, "" when there is none (an archive).
 
 # TOPDIR: this folder, in both passes (the second runs from build/).
 TOPDIR      ?= $(CURDIR)
@@ -22,7 +25,8 @@ INCLUDES    := source $(KIT) $(KIT)/core $(PG) $(PG)/core $(PG)/sync $(LINK)/sou
 APP_JSON    := $(TOPDIR)/boreale-link.json
 
 AGENT_VERSION ?= 0.0.0
-EXTRA_CFLAGS := -DAGENT_VERSION=\"$(AGENT_VERSION)\"
+AGENT_BUILD ?= $(shell git -C $(TOPDIR)/.. rev-parse --short=9 HEAD 2>/dev/null)
+EXTRA_CFLAGS := -DAGENT_VERSION=\"$(AGENT_VERSION)\" -DAGENT_BUILD=\"$(AGENT_BUILD)\"
 
 CFILES      := main.c agent_core.c agent_ipc.c agent_relay.c \
                pctl_ops.c pctl_dump.c pure.c rescue.c write_guard.c time_ops.c calendar.c local_time.c sysinfo.c \

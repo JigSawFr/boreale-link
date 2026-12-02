@@ -61,6 +61,9 @@
 #ifndef AGENT_VERSION
 #define AGENT_VERSION "0.0.0"
 #endif
+#ifndef AGENT_BUILD
+#define AGENT_BUILD ""   // unknown: the documents say null
+#endif
 
 #define DATA_DIR     "sdmc:/config/playguard"
 #define CONF_PATH    DATA_DIR "/sync.conf"
@@ -642,6 +645,7 @@ static size_t own_state(char *out, size_t cap)
     s.nickname = nickname;
     s.app_version = remember_app_version();
     s.agent_version = AGENT_VERSION;
+    s.agent_build = AGENT_BUILD;
     s.read_only = !may_write();
     s.status = &st;
     s.timer = &pt;
@@ -878,8 +882,8 @@ static bool host_order(void *ctx, uint32_t id, const SyncIntent *intent, const c
 static size_t host_report(void *ctx, char *out, size_t cap)
 {
     (void)ctx;
-    int at = snprintf(out, cap, "=== Boreale Link report ===\nagent version: %s\nfirmware: %s\n\n", AGENT_VERSION,
-                      g_firmware);
+    int at = snprintf(out, cap, "=== Boreale Link report ===\nagent version: %s\nagent build: %s\nfirmware: %s\n\n",
+                      AGENT_VERSION, AGENT_BUILD[0] ? AGENT_BUILD : "unknown", g_firmware);
     if (at < 0 || (size_t)at >= cap) return 0;
     const char *was = phase("a report (time, pctl)");
     time_clock_dump(out + at, cap - (size_t)at);
@@ -1084,7 +1088,7 @@ static size_t host_system(void *ctx, char *out, size_t cap)
     mutexUnlock(&g_lock);
     SyncSystem s = { now, &si, &live, &sd, &nand, hekate, app_version, AGENT_VERSION,
                      g_conf.publish_serial && g_nro.serial[0] ? g_nro.serial : NULL, &g_conf, &health,
-                     checks ? &latest : NULL };
+                     checks ? &latest : NULL, AGENT_BUILD };
     return sync_system_build(&s, out, cap);
 }
 
