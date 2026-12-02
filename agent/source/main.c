@@ -18,8 +18,10 @@
 // PlayGuard's history); logs/reports/report_*.txt (reports asked for, named
 // and pruned as PlayGuard's).
 // Copyright (C) 2026 JigSawFr.  GPLv3-or-later (see LICENSE).
+#include <errno.h>
 #include <fcntl.h>
 #include <malloc.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -33,6 +35,7 @@
 #include "agent_core.h"
 #include "agent_relay.h"
 #include "bl_agent_conf.h"
+#include "bl_log.h"
 #include "bl_app.h"
 #include "bl_cache.h"
 #include "bl_http.h"
@@ -189,15 +192,82 @@ AgentRelay  g_relay;     // the bl:link sessions, under g_lock as well
 Mutex       g_lock;
 void        agent_ipc_start(void);
 
-static void slog(const char *fmt, const char *a, const char *b)
+// ---- the journal ----
+// One line per record, "HH:MM:SS.mmm L module text" (bl_log.h), into the ring
+// PlayGuard reads and into agent.log on the card, written in groups by the loop
+// (log_flush) and rotated by size. The level (agent.conf's log_level) is read
+// before a line is formatted (ALOG, agent_core.h); the file's limits are the
+// same file's log_max_kb and log_keep_files, read again when it changes.
+volatile int g_log_level = BL_LOG_INFO;
+static volatile uint32_t g_log_max_kb = BL_LOG_KB_DEFAULT, g_log_keep = BL_LOG_KEEP_DEFAULT;
+#define AGENT_LOG_PATH   "sdmc:/" BL_AGENT_LOG_FILE
+#define AGENT_CONF_PATH  "sdmc:/" BL_AGENT_CONF_FILE
+#define LOG_BUF_SIZE     8192
+#define LOG_FLUSH_MS     3000ULL
+static char     g_log_store[LOG_BUF_SIZE];
+static BlLogBuf g_log_buf;   // under g_lock
+static uint64_t g_log_flushed_at;
+
+// The local time of day from the wall clock read once a turn, to the
+// millisecond (the time since that reading is the system tick's).
+static bool wall_clock(unsigned *h, unsigned *m, unsigned *s, unsigned *ms)
 {
-    char line[AGENT_LOG_LINE], stamp[32];
-    int at = 0;
-    if (wall_stamp(stamp)) at = snprintf(line, sizeof(line), "%s ", stamp + 11);   // the time of day
-    snprintf(line + at, sizeof(line) - (size_t)at, fmt, a ? a : "", b ? b : "");
+    const u64 wall = g_wall_posix;
+    if (!wall) return false;
+    const uint64_t now = bl_now_ms(), read = g_wall_ms;
+    s64 day_ms = (((s64)wall + g_wall_offset) * 1000 + (s64)(now > read ? now - read : 0)) % 86400000;
+    if (day_ms < 0) day_ms += 86400000;
+    *h = (unsigned)(day_ms / 3600000);
+    *m = (unsigned)(day_ms / 60000 % 60);
+    *s = (unsigned)(day_ms / 1000 % 60);
+    *ms = (unsigned)(day_ms % 1000);
+    return true;
+}
+
+void agent_logf(BlLogLevel level, const char *module, const char *fmt, ...)
+{
+    char text[BL_LOG_LINE_MAX - 32], line[BL_LOG_LINE_MAX];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    unsigned h = 0, m = 0, s = 0, ms = 0;
+    const bool known = wall_clock(&h, &m, &s, &ms);
+    bl_log_format(line, sizeof(line), known, h, m, s, ms, level, module, text);
     mutexLock(&g_lock);
     agent_log(&g_shared, line);
+    bl_logbuf_add(&g_log_buf, line);
     mutexUnlock(&g_lock);
+}
+
+// The lines waiting go to the card: at most every LOG_FLUSH_MS, or at once
+// when the buffer is over half full. From the loop only (the card may be slow:
+// the watchdog names the phase).
+static void log_flush(uint64_t now)
+{
+    static char out[LOG_BUF_SIZE + 128];
+    mutexLock(&g_lock);
+    const size_t pending = g_log_buf.len;
+    mutexUnlock(&g_lock);
+    if (!pending || (now - g_log_flushed_at < LOG_FLUSH_MS && pending < LOG_BUF_SIZE / 2)) return;
+    g_log_flushed_at = now;
+    mutexLock(&g_lock);
+    const size_t n = bl_logbuf_take(&g_log_buf, out, sizeof(out));
+    mutexUnlock(&g_lock);
+    if (n) bl_log_append(AGENT_LOG_PATH, g_log_max_kb, g_log_keep, out, n);
+}
+
+// agent.conf's level and rotation, applied: the checks thread reads the file
+// when its date changes, and once at start (before the first line).
+static void log_conf_apply(const BlAgentConf *c)
+{
+    const int was = g_log_level;
+    g_log_level = (int)c->log_level;
+    g_log_max_kb = c->log_max_kb;
+    g_log_keep = c->log_keep_files;
+    if (was != (int)c->log_level)
+        agent_logf(BL_LOG_INFO, "log", "level %s, file %u KB x %u", bl_log_level_name(c->log_level),
+                   (unsigned)c->log_max_kb, (unsigned)c->log_keep_files);
 }
 
 // ---- files ----
@@ -223,7 +293,7 @@ static FILE *open_write(const char *path, bool append)
     return f;
 }
 
-static bool write_file(const char *path, const char *text, size_t len)
+static bool write_file_raw(const char *path, const char *text, size_t len)
 {
     // As PlayGuard's paths::atomic_write (sync.conf is written by both):
     // "<path>.part", renamed "<path>.tmp" once whole, so a ".tmp" is always
@@ -255,6 +325,17 @@ static bool write_file(const char *path, const char *text, size_t len)
     return rename(tmp, path) == 0;
 }
 
+static bool write_file(const char *path, const char *text, size_t len)
+{
+    const uint64_t t0 = bl_now_ms();
+    const bool ok = write_file_raw(path, text, len);
+    const char *name = strrchr(path, '/');
+    name = name ? name + 1 : path;
+    if (ok) ALOG(BL_LOG_DEBUG, "sd", "wrote %s: %u B in %u ms", name, (unsigned)len, (unsigned)(bl_now_ms() - t0));
+    else ALOG(BL_LOG_ERROR, "sd", "cannot write %s (%u B, errno %d, %u ms)", name, (unsigned)len, errno, (unsigned)(bl_now_ms() - t0));
+    return ok;
+}
+
 static uint64_t mtime_of(const char *path)
 {
     struct stat st;
@@ -284,6 +365,7 @@ static void make_dirs(void)
     mkdir("sdmc:/config", 0777);
     mkdir(DATA_DIR, 0777);
     mkdir(SYNC_DIR, 0777);
+    mkdir("sdmc:/config/boreale", 0777);   // agent.conf, latest.conf, agent.log
     mkdir(DATA_DIR "/nand", 0777);
     mkdir(g_system_dir, 0777);
     char sync_dir[80];
@@ -420,7 +502,7 @@ static void module_refresh(void)
     if (on == g_module_on || (!on && off_reads < MODULE_OFF_READS)) return;
     g_module_on = on;
     if (g_engine_on) sync_engine_set_module(&g_engine, on);
-    slog(on ? "PlayGuard's module is on%s%s" : "PlayGuard's module is off%s%s", NULL, NULL);
+    ALOG(BL_LOG_INFO, "agent", "PlayGuard's module is %s", on ? "on" : "off");
 }
 
 static void save_records(void)
@@ -885,7 +967,7 @@ static bool host_order(void *ctx, uint32_t id, const SyncIntent *intent, const c
         return true;
     }
     exec_order(intent, entity, payload, out);
-    slog("order %s: %s", entity, out->applied ? "applied" : sync_reason_name(out->reason));
+    ALOG(BL_LOG_INFO, "order", "%s: %s", entity, out->applied ? "applied" : sync_reason_name(out->reason));
     return true;
 }
 
@@ -974,7 +1056,7 @@ static uint64_t host_now_posix(void *ctx)
 static void host_log(void *ctx, const char *line)
 {
     (void)ctx;
-    slog("%s%s", line, NULL);
+    ALOG(BL_LOG_INFO, "link", "%s", line);
 }
 
 // ---- the console's readings, off the loop ----
@@ -1002,7 +1084,7 @@ static void readings_slow(const char *what, uint32_t ms)
 {
     char took[16];
     snprintf(took, sizeof(took), "%lu", (unsigned long)ms);
-    slog("a read of %s took %s ms", what, took);
+    ALOG(BL_LOG_WARN, "read", "a read of %s took %s ms", what, took);
     if (ms >= 10000) {
         char line[AGENT_LOG_LINE];
         snprintf(line, sizeof(line), "a read of %s took %lu ms", what, (unsigned long)ms);
@@ -1019,7 +1101,9 @@ static void readings_thread(void *arg)
     uint64_t statics_at = 0, space_at = 0;
     for (;;) {
         const uint64_t now = bl_now_ms();
-        if (!statics_at || now - statics_at >= STATIC_EVERY_MS) {
+        const bool with_statics = !statics_at || now - statics_at >= STATIC_EVERY_MS;
+        const bool with_space = !space_at || now - space_at >= SPACE_EVERY_MS;
+        if (with_statics) {
             statics_at = now ? now : 1;
             console_live_read(&live);
         } else {
@@ -1037,6 +1121,9 @@ static void readings_thread(void *arg)
         memcpy(g_hekate_cache, hekate, sizeof(g_hekate_cache));
         g_live_ready = true;
         mutexUnlock(&g_lock);
+        ALOG(BL_LOG_DEBUG, "read", "pass in %u ms (%s%s), next in %u s", (unsigned)(bl_now_ms() - now),
+             with_statics ? "model, nickname, region" : "figures", with_space ? ", space, hekate" : "",
+             (unsigned)(g_conf.poll_s < 10 ? 10 : g_conf.poll_s));
         const uint16_t every = g_conf.poll_s < 10 ? 10 : g_conf.poll_s;
         svcSleepThread((u64)every * 1000000000ULL);
     }
@@ -1203,7 +1290,7 @@ static void engine_start(void)
     mutexLock(&g_lock);
     sync_conf_device_id(&g_conf, g_shared.console_id);   // this system's
     mutexUnlock(&g_lock);
-    slog("link started (%.64s)%s", g_conf.host, NULL);
+    ALOG(BL_LOG_INFO, "link", "started (%.64s, %s)", g_conf.host, g_conf.tls ? "tls" : "tcp");
 }
 
 static void engine_stop(void)
@@ -1249,7 +1336,7 @@ static void watchdog(void *arg)
         prev = now;
         if (told && turn != told) {
             told = 0;
-            slog("the loop turns again%s%s", NULL, NULL);
+            ALOG(BL_LOG_WARN, "watch", "the loop turns again");
             watchdog_keep("the loop turns again");
         }
         // A read of the console stuck in a service, on the thread of the
@@ -1263,7 +1350,7 @@ static void watchdog(void *arg)
             char line[AGENT_LOG_LINE];
             snprintf(line, sizeof(line), "a read of %s has not returned for %llu s", stage,
                      (unsigned long long)(read_for / 1000));
-            slog("%s%s", line, NULL);
+            ALOG(BL_LOG_WARN, "watch", "%s", line);
             watchdog_keep(line);
         }
         if (!awake || !turn || now < turn || now - turn < WATCHDOG_MS || told == turn) continue;
@@ -1277,7 +1364,7 @@ static void watchdog(void *arg)
         char line[AGENT_LOG_LINE];
         snprintf(line, sizeof(line), "the loop has not turned for %llu s, stopped in %s%s",
                  (unsigned long long)((now - turn) / 1000), where, freed ? ": its socket shut down to free it" : "");
-        slog("%s%s", line, NULL);
+        ALOG(BL_LOG_ERROR, "watch", "%s", line);
         watchdog_keep(line);
     }
 }
@@ -1293,7 +1380,6 @@ static void watchdog(void *arg)
 // network for seconds: the loop and its keep-alives never do. One check at
 // a time, after a failure again 10 minutes later, then 20, up to 2 hours.
 #define LATEST_PATH      "sdmc:/" BL_LATEST_FILE
-#define AGENT_CONF_PATH  "sdmc:/" BL_AGENT_CONF_FILE
 #define CHECKS_USER_AGENT "boreale-link/" AGENT_VERSION
 #define CHECKS_HTTP_MS   20000
 #define FIRMWARE_PAGE    "/w/index.php?title=System_Versions&action=raw"
@@ -1319,12 +1405,16 @@ static bool latest_release(BlTls *tls, const char *repo, char *version, size_t c
     tls->tcp.fd = -1;
     BlHttpResult r;
     char tag[BL_LATEST_VER_MAX];
-    if (!bl_http_get(bl_tls_io(tls, NULL), "github.com", 443, path, CHECKS_USER_AGENT, CHECKS_HTTP_MS, NULL, NULL, 0, &r) ||
-        r.status < 300 || r.status > 399 || !bl_tag_of_url(r.location, tag, sizeof(tag)) ||
+    const uint64_t t0 = bl_now_ms();
+    const bool got = bl_http_get(bl_tls_io(tls, NULL), "github.com", 443, path, CHECKS_USER_AGENT, CHECKS_HTTP_MS, NULL, NULL, 0, &r);
+    ALOG(BL_LOG_DEBUG, "check", "GET github.com%.100s: status %d, %u ms%s%.60s", path, (int)r.status, (unsigned)(bl_now_ms() - t0),
+         r.error[0] ? ", " : "", r.error);
+    if (!got || r.status < 300 || r.status > 399 || !bl_tag_of_url(r.location, tag, sizeof(tag)) ||
         !bl_version_of_tag(tag, version, cap)) {
-        slog("check of %.64s: no release (%.64s)", repo, r.error[0] ? r.error : "no redirect to a release");
+        ALOG(BL_LOG_WARN, "check", "%.64s: no release (%.64s, status %d)", repo, r.error[0] ? r.error : "no redirect to a release", (int)r.status);
         return false;
     }
+    ALOG(BL_LOG_DEBUG, "check", "%.64s: %.32s", repo, version);
     return true;
 }
 
@@ -1341,18 +1431,22 @@ static bool latest_firmware(BlTls *tls, char *version, size_t cap)
     memset(tls, 0, sizeof(*tls));
     tls->tcp.fd = -1;
     BlHttpResult r;
-    if (!bl_http_get(bl_tls_io(tls, NULL), "switchbrew.org", 443, FIRMWARE_PAGE, CHECKS_USER_AGENT, CHECKS_HTTP_MS,
-                     firmware_piece, &scan, FIRMWARE_MAX, &r) ||
-        r.status != 200) {
-        slog("check of the firmware: switchbrew (%.64s)%s", r.error[0] ? r.error : "not 200", NULL);
+    const uint64_t t0 = bl_now_ms();
+    const bool got = bl_http_get(bl_tls_io(tls, NULL), "switchbrew.org", 443, FIRMWARE_PAGE, CHECKS_USER_AGENT, CHECKS_HTTP_MS,
+                                 firmware_piece, &scan, FIRMWARE_MAX, &r);
+    ALOG(BL_LOG_DEBUG, "check", "GET switchbrew.org System_Versions: status %d, %u B, %u ms%s%.60s", (int)r.status,
+         (unsigned)r.body_bytes, (unsigned)(bl_now_ms() - t0), r.error[0] ? ", " : "", r.error);
+    if (!got || r.status != 200) {
+        ALOG(BL_LOG_WARN, "check", "firmware: switchbrew (%.64s, status %d)", r.error[0] ? r.error : "not 200", (int)r.status);
         return false;
     }
     const char *best = bl_firmware_scan_end(&scan);
     if (!*best) {
-        slog("check of the firmware: no version in switchbrew's table%s%s", NULL, NULL);
+        ALOG(BL_LOG_WARN, "check", "firmware: no version in switchbrew's table");
         return false;
     }
     snprintf(version, cap, "%s", best);
+    ALOG(BL_LOG_DEBUG, "check", "firmware: %.16s", version);
     return true;
 }
 
@@ -1362,7 +1456,7 @@ static void latest_save(const BlLatest *l)
     static char text[1024];
     const size_t n = bl_latest_write(l, text, sizeof(text));
     mkdir("sdmc:/config/boreale", 0777);
-    if (!n || !write_file(LATEST_PATH, text, n)) slog("cannot write latest.conf%s%s", NULL, NULL);
+    if (!n || !write_file(LATEST_PATH, text, n)) ALOG(BL_LOG_ERROR, "check", "cannot write latest.conf");
 }
 
 // All the versions; true when at least one was read (the others keep what
@@ -1396,7 +1490,7 @@ static bool checks_versions(BlTls *tls, int64_t now)
     g_latest = l;
     mutexUnlock(&g_lock);
     latest_save(&l);
-    slog("versions checked: Atmosphère %.16s, hekate %.16s", l.atmosphere[0] ? l.atmosphere : "?", l.hekate[0] ? l.hekate : "?");
+    ALOG(BL_LOG_INFO, "check", "versions: Atmosphère %.16s, hekate %.16s", l.atmosphere[0] ? l.atmosphere : "?", l.hekate[0] ? l.hekate : "?");
     return true;
 }
 
@@ -1406,8 +1500,9 @@ static bool checks_clock(const BlAgentConf *conf, int64_t now)
 {
     uint64_t server = 0, received = 0;
     char err[96];
+    const uint64_t t0 = bl_now_ms();
     if (!bl_ntp_sample(conf->ntp_server, 2500, 2, &server, &received, err, sizeof(err))) {
-        slog("clock check: %.90s%s", err, NULL);
+        ALOG(BL_LOG_WARN, "clock", "check: %.90s", err);
         return false;
     }
     TimeSnapshot clocks;
@@ -1415,7 +1510,7 @@ static bool checks_clock(const BlAgentConf *conf, int64_t now)
     // The server's time at the moment the clocks were read.
     const int64_t at = (int64_t)server + (int64_t)((bl_now_ms() - received) / 1000);
     if (R_FAILED(clocks.network_rc)) {
-        slog("clock check: the network clock cannot be read%s%s", NULL, NULL);
+        ALOG(BL_LOG_WARN, "clock", "check: the network clock cannot be read (0x%x)", (unsigned)clocks.network_rc);
         return false;
     }
     BlLatest l;
@@ -1425,6 +1520,8 @@ static bool checks_clock(const BlAgentConf *conf, int64_t now)
     l.clock_checked = now;
     l.clock_network = (int32_t)((int64_t)clocks.network_time - at);
     l.clock_user = R_SUCCEEDED(clocks.user_rc) ? (int32_t)((int64_t)clocks.user_time - at) : 0;
+    ALOG(BL_LOG_DEBUG, "clock", "ntp %.64s: sample in %u ms, network clock %+d s, user clock %+d s (user rc 0x%x)", conf->ntp_server,
+         (unsigned)(bl_now_ms() - t0), (int)l.clock_network, (int)l.clock_user, (unsigned)clocks.user_rc);
     snprintf(l.clock_server, sizeof(l.clock_server), "%s", conf->ntp_server);
     mutexLock(&g_lock);
     g_latest = l;
@@ -1440,7 +1537,8 @@ static void checks_conf(BlAgentConf *conf, uint64_t *mtime)
     *mtime = m;
     static char text[1024];
     const size_t n = m ? read_file(AGENT_CONF_PATH, text, sizeof(text)) : 0;
-    bl_agent_conf_parse(conf, text, n);   // absent: both checks on
+    bl_agent_conf_parse(conf, text, n);   // absent: both checks on, Info, 512 KB x 3
+    log_conf_apply(conf);
 }
 
 static uint64_t checks_retry_ms(unsigned fails)
@@ -1603,7 +1701,7 @@ static void exec_breaks(const SyncIntent *in, SyncOutcome *out)
     sync_breaks_reset(&g_breaks);
     g_rules_at = 0;
     sync_engine_state_changed(&g_engine);
-    slog("breaks: %s", b.enabled ? "set" : "off", NULL);
+    ALOG(BL_LOG_INFO, "breaks", "%s", b.enabled ? "set" : "off");
 }
 
 // An order for the weekly budget (week_budget): rules.json's `week_budget_min`
@@ -1643,7 +1741,7 @@ static void exec_week_budget(const SyncIntent *in, SyncOutcome *out)
     memset(&g_week_view, 0, sizeof(g_week_view));
     g_rules_at = 0;
     sync_engine_state_changed(&g_engine);
-    slog("week budget: %s", in->minutes ? "set" : "off", NULL);
+    ALOG(BL_LOG_INFO, "week", "budget %s", in->minutes ? "set" : "off");
 }
 
 static void rules_tick(uint64_t now, bool app_session)
@@ -1736,7 +1834,7 @@ static void rules_tick(uint64_t now, bool app_session)
     if (g_breaks.last_event != SyncBreaksEvent_None && in.breaks_ok) {
         const SyncBreaksEvent ev = g_breaks.last_event;
         g_breaks.last_event = SyncBreaksEvent_None;
-        slog("breaks: %s", ev == SyncBreaksEvent_Paused ? "paused" : ev == SyncBreaksEvent_Continued ? "continued" : "new day", NULL);
+        ALOG(BL_LOG_INFO, "breaks", "%s", ev == SyncBreaksEvent_Paused ? "paused" : ev == SyncBreaksEvent_Continued ? "continued" : "new day");
     }
     SyncRulesPlan plan;
     sync_rules_plan(&g_rules, &g_rules_state, pt.day_min, console_ok, effective, &plan);
@@ -1757,10 +1855,10 @@ static void rules_tick(uint64_t now, bool app_session)
         if (!out.changed) return;
         sync_rules_wrote(&g_rules_state, &g_rules, &plan);
         rules_state_save();
-        slog("rules: %s", plan.why, NULL);
+        ALOG(BL_LOG_INFO, "rules", "%s", plan.why);
     } else if (strcmp(g_rules_last, sync_reason_name(out.reason))) {
         snprintf(g_rules_last, sizeof(g_rules_last), "%s", sync_reason_name(out.reason));
-        slog("rules not applied: %s", g_rules_last, NULL);
+        ALOG(BL_LOG_WARN, "rules", "not applied: %s", g_rules_last);
     }
 }
 
@@ -1774,6 +1872,7 @@ static void reload(bool force)
     const bool conf_changed = force || mtime_of(CONF_PATH) != g_conf_mtime || mtime_of(LINK_PATH) != g_link_mtime;
     const SyncConf before = g_conf;
     if (conf_changed) load_conf();
+    ALOG(BL_LOG_DEBUG, "conf", "reload%s: %s", force ? " (asked)" : "", conf_changed ? "sync.conf or link.conf changed" : "nothing changed");
     if (force || mtime_of(NRO_STATE) != g_nro_mtime) {
         // PlayGuard saved (it adopts the agent's records first): its view wins.
         const size_t n = read_file(NRO_STATE, g_text, sizeof(g_text));
@@ -1838,7 +1937,7 @@ static void new_day(bool app_session)
         if (restored || out.records_changed) {
             if (out.records_changed) save_records();
             if (out.applied && out.changed) append_event("restore_extra", "", &out);
-            slog("usual limit put back: %s%s", out.applied ? "done" : sync_reason_name(out.reason), NULL);
+            ALOG(BL_LOG_INFO, "rules", "usual limit put back: %s", out.applied ? "done" : sync_reason_name(out.reason));
         }
     }
 }
@@ -1878,7 +1977,7 @@ static void hand_over(void)
     }
     if (session_changed) {
         if (session) {
-            slog("PlayGuard opened (%s)%s", app_version, NULL);
+            ALOG(BL_LOG_INFO, "ipc", "PlayGuard opened (%s)", app_version);
         } else {
             mutexLock(&g_lock);
             n_waiting = agent_take_closed(&g_shared, waiting, AGENT_ORDERS_MAX);
@@ -1890,7 +1989,7 @@ static void hand_over(void)
                 sync_engine_order_done(&g_engine, waiting[i], &o);
             }
             reload(true);   // what PlayGuard saved last
-            slog("PlayGuard closed%s%s", NULL, NULL);
+            ALOG(BL_LOG_INFO, "ipc", "PlayGuard closed");
         }
         // The orders kept on the broker come again: to PlayGuard now that
         // it is there, or to the agent now that it is gone.
@@ -1975,7 +2074,20 @@ static void publish_status(void)
     g_shared.status.configured = g_conf.enabled && !sync_conf_problem(&g_conf);
     g_shared.status.read_only = !may_write();
     g_shared.status.uptime_ms = bl_now_ms();
+    const SyncStatus st = g_shared.status.link;
+    const uint32_t pending = g_shared.status.pending;
     mutexUnlock(&g_lock);
+    if (BL_LOG_ON(g_log_level, BL_LOG_DEBUG)) {
+        // What changed since the last turn, not each turn.
+        static uint32_t seen[8];
+        const uint32_t now_[8] = { (uint32_t)st.state, st.connects, st.publishes, st.orders, st.rejected, st.dropped, pending, st.protocol };
+        if (memcmp(seen, now_, sizeof(seen))) {
+            memcpy(seen, now_, sizeof(seen));
+            ALOG(BL_LOG_DEBUG, "link", "state %u, mqtt %u, connects %u, published %u, orders %u, rejected %u, dropped %u, pending %u%s%.60s",
+                 (unsigned)st.state, (unsigned)st.protocol, (unsigned)st.connects, (unsigned)st.publishes, (unsigned)st.orders,
+                 (unsigned)st.rejected, (unsigned)st.dropped, (unsigned)pending, st.error[0] ? ", error: " : "", st.error);
+        }
+    }
 }
 
 // ---- the icon of the game played ----
@@ -2027,7 +2139,7 @@ static void publish_playing_icon(void)
     n = read_file(AGENT_ICONS, g_text, sizeof(g_text));
     n = sync_icons_add(g_text, n, sizeof(g_text), target, id, (uint32_t)st.st_size);
     if (n) write_file(AGENT_ICONS, g_text, n);
-    slog("icon of %s published from PlayGuard's cache%s", id_text, NULL);
+    ALOG(BL_LOG_INFO, "icon", "%s published from PlayGuard's cache", id_text);
 }
 
 int main(int argc, char **argv)
@@ -2035,6 +2147,7 @@ int main(int argc, char **argv)
     (void)argc;
     (void)argv;
     mutexInit(&g_lock);
+    bl_logbuf_init(&g_log_buf, g_log_store, sizeof(g_log_store));
     agent_shared_init(&g_shared, AGENT_VERSION);
     agent_relay_init(&g_relay);
     agent_relay_set_version(&g_relay, AGENT_VERSION);
@@ -2046,6 +2159,14 @@ int main(int argc, char **argv)
     system_paths();
     wait_for_sd(40);
     make_dirs();
+    {
+        // The journal's level before the first line: agent.conf.
+        static BlAgentConf jconf;
+        static char jtext[1024];
+        const size_t jn = read_file(AGENT_CONF_PATH, jtext, sizeof(jtext));
+        bl_agent_conf_parse(&jconf, jn ? jtext : "", jn);
+        log_conf_apply(&jconf);
+    }
     load_conf();
     load_records();
     g_module_on = module_read();
@@ -2055,13 +2176,17 @@ int main(int argc, char **argv)
     if (R_SUCCEEDED(threadCreate(&g_watchdog, watchdog, NULL, NULL, 0x2000, 0x2D, -2))) threadStart(&g_watchdog);
     // Below the loop's priority (0x2C): a check waiting on the network never delays a turn.
     if (R_SUCCEEDED(threadCreate(&g_checks, checks_thread, NULL, NULL, 0x6000, 0x30, -2))) threadStart(&g_checks);
-    slog("agent %s started, firmware %s", AGENT_VERSION, g_firmware);
+    ALOG(BL_LOG_INFO, "agent", "%s started, firmware %s, %s", AGENT_VERSION, g_firmware, g_emummc ? "emuMMC" : "sysMMC");
 
     for (;;) {
         const uint64_t now = bl_now_ms();
         g_turn_ms = now;
         phase("the clock (time)");
         wall_read(now);
+        if (s_sd_mounted) {
+            phase("the journal (SD card)");
+            log_flush(now);
+        }
         phase("the loop");
         if (now - g_conf_checked >= CONF_CHECK_MS) {
             g_conf_checked = now;
@@ -2076,11 +2201,11 @@ int main(int argc, char **argv)
         if (shutdown && !g_stopped) {
             engine_stop();   // "offline", DISCONNECT
             g_stopped = true;
-            slog("stopped: asked to leave the broker%s%s", NULL, NULL);
+            ALOG(BL_LOG_INFO, "agent", "stopped: asked to leave the broker");
         } else if (!shutdown && g_stopped) {
             // PlayGuard said Hello again: the update or the stop did not happen.
             g_stopped = false;
-            slog("resumed: back on the broker%s%s", NULL, NULL);
+            ALOG(BL_LOG_INFO, "agent", "resumed: back on the broker");
         }
         if (g_stopped || !g_conf_ok || !g_conf.enabled || sync_conf_problem(&g_conf)) {
             phase(PHASE_LINK);

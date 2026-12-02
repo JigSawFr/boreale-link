@@ -7,6 +7,7 @@
 #pragma once
 
 #include "agent_ipc.h"
+#include "bl_log.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -97,6 +98,17 @@ size_t agent_take_results(AgentShared *s, AgentResult *out, size_t max);
 // Copies a pushed document out when fresh (and marks it taken). 0: nothing new.
 size_t agent_take_doc(const char *doc, AgentDocInfo *info, char *out, size_t cap);
 void   agent_log(AgentShared *s, const char *line);
+
+// The agent's journal (main.c): one line "HH:MM:SS.mmm L module text" into the
+// ring above (under g_lock: never call it with g_lock held) and into the file
+// on the card, written in groups. ALOG tests the level, an integer, before the
+// arguments are evaluated or formatted: a Debug line costs nothing while the
+// level is Info.
+extern volatile int g_log_level;
+void agent_logf(BlLogLevel level, const char *module, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+#define ALOG(level, module, ...) \
+    do { if (BL_LOG_ON(g_log_level, (level))) agent_logf((level), (module), __VA_ARGS__); } while (0)
+
 
 // What PlayGuard last wrote in sync/nro_state.txt that the agent needs: its
 // records, and whether it may change the console. Read-only when PlayGuard
