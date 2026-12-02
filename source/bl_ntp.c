@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "bl_net.h"
+#include "bl_trace.h"
 
 
 static uint32_t read_be32(const uint8_t *b)
@@ -90,6 +91,8 @@ bool bl_ntp_sample(const char *host, int timeout_ms, unsigned max_addresses, uin
                    uint64_t *received_ms, char *err, size_t err_size)
 {
     err[0] = '\0';
+    const uint64_t t0 = bl_now_ms();
+    BL_TRACE(BL_LOG_DEBUG, "ntp", "sampling %.64s (timeout %d ms, up to %u address(es))", host ? host : "", timeout_ms, max_addresses);
     if (!host || !*host) {
         snprintf(err, err_size, "no NTP server");
         return false;
@@ -103,12 +106,14 @@ bool bl_ntp_sample(const char *host, int timeout_ms, unsigned max_addresses, uin
     const int g = getaddrinfo(host, "123", &hints, &list);
     if (g != 0 || !list) {
         snprintf(err, err_size, "cannot find %s: %s", host, g ? gai_strerror(g) : "no address");
+        BL_TRACE(BL_LOG_DEBUG, "ntp", "resolving %.64s failed in %u ms (gai %d)", host, (unsigned)(bl_now_ms() - t0), g);
         return false;
     }
     bool ok = false;
     unsigned tried = 0;
     snprintf(err, err_size, "no usable NTP address");
     for (const struct addrinfo *ai = list; ai && tried < max_addresses && !ok; ai = ai->ai_next, tried++) {
+        BL_TRACE(BL_LOG_VERBOSE, "ntp", "address %u: %s", tried + 1, ai->ai_family == AF_INET6 ? "IPv6" : "IPv4");
         const int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) {
             snprintf(err, err_size, "socket: %s", strerror(errno));
@@ -138,6 +143,7 @@ bool bl_ntp_sample(const char *host, int timeout_ms, unsigned max_addresses, uin
         const ssize_t got = recv(fd, response, sizeof(response), 0);
         const uint64_t at = bl_now_ms();
         close(fd);
+        BL_TRACE(BL_LOG_VERBOSE, "ntp", "address %u: %d B back in %u ms", tried + 1, (int)got, (unsigned)(at - t0));
         if (got < 0) {
             snprintf(err, err_size, "recv: %s", strerror(errno));
             continue;
@@ -145,6 +151,7 @@ bool bl_ntp_sample(const char *host, int timeout_ms, unsigned max_addresses, uin
         const BlNtpResult res = bl_ntp_parse(response, (size_t)got, cookie, unix_seconds);
         if (res != BlNtp_Ok) {
             snprintf(err, err_size, "%s", bl_ntp_error(res));
+            BL_TRACE(BL_LOG_DEBUG, "ntp", "answer %u refused: %s", tried + 1, err);
             continue;
         }
         *received_ms = at;
@@ -152,5 +159,7 @@ bool bl_ntp_sample(const char *host, int timeout_ms, unsigned max_addresses, uin
         ok = true;
     }
     freeaddrinfo(list);
+    BL_TRACE(BL_LOG_DEBUG, "ntp", "%s in %u ms, %u address(es) tried%s%.80s", ok ? "sample taken" : "no sample",
+             (unsigned)(bl_now_ms() - t0), tried, ok ? "" : ": ", ok ? "" : err);
     return ok;
 }

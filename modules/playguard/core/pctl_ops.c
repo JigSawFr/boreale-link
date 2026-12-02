@@ -8,6 +8,7 @@
 #include "pure.h"
 #include "rescue.h"
 #include "core/write_guard.h"
+#include "bl_trace.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -74,8 +75,14 @@ static bool s_owned_open = false;
 Result pctl_ops_init(void)
 {
     if (s_owned_open) return 0;
+    const u64 t0 = armGetSystemTick();
     Result rc = pctlInitialize();
     if (R_SUCCEEDED(rc)) s_owned_open = true;
+    if (R_SUCCEEDED(rc))
+        BL_TRACE(BL_LOG_VERBOSE, "pctl", "session opened in %u ms", (unsigned)(armTicksToNs(armGetSystemTick() - t0) / 1000000ULL));
+    else
+        BL_TRACE(BL_LOG_DEBUG, "pctl", "session refused: rc 0x%x after %u ms", (unsigned)rc,
+                 (unsigned)(armTicksToNs(armGetSystemTick() - t0) / 1000000ULL));
     return rc;
 }
 
@@ -84,6 +91,7 @@ void pctl_ops_exit(void)
     if (!s_owned_open) return;
     pctlExit();
     s_owned_open = false;
+    BL_TRACE(BL_LOG_VERBOSE, "pctl", "session closed");
 }
 
 Result pctl_ops_reinit(void)
@@ -557,6 +565,13 @@ void pctl_play_timer_query(PtState *out)
     pt_read_core(srv, out);
     pt_read_rest(srv, out);
     pctl_ops_exit();
+    BL_TRACE(BL_LOG_VERBOSE, "pctl", "timer read: enabled %d (rc 0x%x), restricted %d (rc 0x%x), remaining %lld ns (rc 0x%x), block rc 0x%x, valid %d",
+             out->enabled, (unsigned)out->enabled_rc, out->restricted, (unsigned)out->restricted_rc, (long long)out->remaining_ns,
+             (unsigned)out->remaining_rc, (unsigned)out->config_rc, out->valid);
+    BL_TRACE(BL_LOG_VERBOSE, "pctl", "timer read: alarm_only %d, alarm off %d (valid %d), bedtime %d (valid %d) %02u:%02u, days %d,%d,%d,%d,%d,%d,%d",
+             out->alarm_only, out->alarm_disabled, out->alarm_disabled_valid, out->bedtime_enabled, out->bedtime_valid,
+             (unsigned)out->bedtime_hour, (unsigned)out->bedtime_minute, (int)out->day_min[0], (int)out->day_min[1], (int)out->day_min[2],
+             (int)out->day_min[3], (int)out->day_min[4], (int)out->day_min[5], (int)out->day_min[6]);
 }
 
 void pctl_overview_fetch(PctlStatus *status, PtState *pt)
@@ -608,30 +623,55 @@ static Result pt_write_in(Service *srv, const PtWrite *w)
 {
     bool active = false;
     Result rc = pt_block_write_gate(srv, &active);
-    if (R_FAILED(rc)) return rc;
+    if (R_FAILED(rc)) {
+        BL_TRACE(BL_LOG_DEBUG, "pctl", "write refused by the gate: rc 0x%x", (unsigned)rc);
+        return rc;
+    }
 
     u16 before[PT_U16_COUNT], c[PT_U16_COUNT];
     memset(before, 0, sizeof(before));
-    const bool have_current = R_SUCCEEDED(serviceDispatchOut(srv, 145601, before));
+    const Result read_rc = serviceDispatchOut(srv, 145601, before);
+    const bool have_current = R_SUCCEEDED(read_rc);
+    BL_TRACE(BL_LOG_DEBUG, "pctl", "write: timer %s, block read rc 0x%x", active ? "on" : "off", (unsigned)read_rc);
     // Read, but not a layout this app knows: writing from it could break what
     // it holds, and a zeroed block would wipe it.
-    if (have_current && !pt_plausible(before)) return NXM_RC_PT_NOT_UNDERSTOOD;
+    if (have_current && !pt_plausible(before)) {
+        BL_TRACE(BL_LOG_WARN, "pctl", "write refused: the timer's block is not a layout this version knows");
+        return NXM_RC_PT_NOT_UNDERSTOOD;
+    }
     if (!have_current) {
         memset(before, 0, sizeof(before));
         rc = w->unreadable ? w->unreadable(active, w->arg) : NXM_RC_STATE_UNKNOWN;
-        if (R_FAILED(rc)) return rc;
+        if (R_FAILED(rc)) {
+            BL_TRACE(BL_LOG_WARN, "pctl", "write refused: the block is unreadable while the timer is on (rc 0x%x)", (unsigned)rc);
+            return rc;
+        }
     }
     memcpy(c, before, sizeof(c));
     rc = w->edit(c, w->arg);
-    if (R_FAILED(rc)) return rc;
-    if (!w->write_unchanged && memcmp(c, before, sizeof(c)) == 0) return 0;
+    if (R_FAILED(rc)) {
+        BL_TRACE(BL_LOG_DEBUG, "pctl", "write: the edit failed, rc 0x%x", (unsigned)rc);
+        return rc;
+    }
+    if (!w->write_unchanged && memcmp(c, before, sizeof(c)) == 0) {
+        BL_TRACE(BL_LOG_DEBUG, "pctl", "write: nothing to change");
+        return 0;
+    }
     rc = serviceDispatchIn(srv, 195101, c);
-    if (R_FAILED(rc)) return rc;
+    if (R_FAILED(rc)) {
+        BL_TRACE(BL_LOG_WARN, "pctl", "write: the console refused the block, rc 0x%x", (unsigned)rc);
+        return rc;
+    }
 
     // 195101 is a debug command: "written" is never said of a block the
     // console did not take.
-    if (w->took(srv, c, w->arg)) return 0;
+    if (w->took(srv, c, w->arg)) {
+        BL_TRACE(BL_LOG_DEBUG, "pctl", "write: block written and read back");
+        return 0;
+    }
+    BL_TRACE(BL_LOG_WARN, "pctl", "write: the console did not keep the block%s", have_current ? ", the old one is put back" : "");
     if (have_current) rc = serviceDispatchIn(srv, 195101, before);
+    if (R_FAILED(rc)) BL_TRACE(BL_LOG_ERROR, "pctl", "write: the old block could not be put back, rc 0x%x", (unsigned)rc);
     return R_FAILED(rc) ? rc : NXM_RC_NOT_APPLIED;
 }
 
@@ -639,14 +679,26 @@ static Result pt_write(const PtWrite *w)
 {
     pctl_ops_exit();   // nothing held while the PIN check may show its applet
     Result gate = core_change_allowed();
-    if (R_FAILED(gate)) return gate;
-    if (!pt_fw_supported()) return NXM_RC_FW_UNSUPPORTED;
-    if (w->args_ok && !w->args_ok(w->arg)) return NXM_RC_INVALID_ARGUMENT;
+    if (R_FAILED(gate)) {
+        BL_TRACE(BL_LOG_DEBUG, "pctl", "write not allowed: rc 0x%x (read-only or not confirmed)", (unsigned)gate);
+        return gate;
+    }
+    if (!pt_fw_supported()) {
+        BL_TRACE(BL_LOG_WARN, "pctl", "write refused: this firmware has no play timer command");
+        return NXM_RC_FW_UNSUPPORTED;
+    }
+    if (w->args_ok && !w->args_ok(w->arg)) {
+        BL_TRACE(BL_LOG_WARN, "pctl", "write refused: arguments out of range");
+        return NXM_RC_INVALID_ARGUMENT;
+    }
 
     Result rc = pctl_ops_reinit();
     if (R_FAILED(rc)) return rc;
+    const u64 t0 = armGetSystemTick();
     rc = pt_write_in(pctlGetServiceSession_Service(), w);
     pctl_ops_exit();
+    BL_TRACE(BL_LOG_DEBUG, "pctl", "write done: rc 0x%x in %u ms", (unsigned)rc,
+             (unsigned)(armTicksToNs(armGetSystemTick() - t0) / 1000000ULL));
     return rc;
 }
 
@@ -812,4 +864,8 @@ void pctl_play_timer_sample(PtSample *out)
     out->spent_rc   = rd_u64(srv, 1952, &out->spent_ns);
     out->extra_rc   = rd_u64(srv, 1960, &out->extra_ns);
     pctl_ops_exit();
+    BL_TRACE(BL_LOG_VERBOSE, "pctl", "sample: spent %llu s (rc 0x%x), extra %llu s (rc 0x%x), remaining %lld s (rc 0x%x), display rc 0x%x",
+             (unsigned long long)(out->spent_ns / 1000000000ULL), (unsigned)out->spent_rc,
+             (unsigned long long)(out->extra_ns / 1000000000ULL), (unsigned)out->extra_rc,
+             (long long)(out->remaining_ns / 1000000000LL), (unsigned)out->remaining_rc, (unsigned)out->display_rc);
 }

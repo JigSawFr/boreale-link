@@ -10,6 +10,7 @@
 #include <switch.h>
 
 #include "agent_core.h"
+#include "bl_net.h"
 #include "agent_relay.h"
 
 extern AgentShared g_shared;
@@ -30,9 +31,33 @@ static int    s_slot[MAX_HANDLES];           // a relay session's place in g_rel
 static s32    s_count;
 static Handle s_app;                         // the session that said Hello
 
+static const char *cmd_name(uint32_t cmd)
+{
+    switch (cmd) {
+    case AgentCmd_Hello: return "Hello";
+    case AgentCmd_SetForeground: return "SetForeground";
+    case AgentCmd_PushState: return "PushState";
+    case AgentCmd_PushActivity: return "PushActivity";
+    case AgentCmd_PushNames: return "PushNames";
+    case AgentCmd_PushWeek: return "PushWeek";
+    case AgentCmd_PushFinal: return "PushFinal";
+    case AgentCmd_PopOrder: return "PopOrder";
+    case AgentCmd_OrderResult: return "OrderResult";
+    case AgentCmd_SyncNow: return "SyncNow";
+    case AgentCmd_GetStatus: return "GetStatus";
+    case AgentCmd_GetRecords: return "GetRecords";
+    case AgentCmd_ReloadConfig: return "ReloadConfig";
+    case AgentCmd_GetLog: return "GetLog";
+    case AgentCmd_PushGames: return "PushGames";
+    default: return "?";
+    }
+}
+
 static void close_session(s32 index)
 {
     const Handle h = s_handles[index];
+    ALOG(BL_LOG_DEBUG, "ipc", "%s session closed (%d handles before)", s_kind[index] == K_RELAY ? "bl:link" : "pg:agent",
+         (int)s_count);
     if (s_kind[index] == K_RELAY) {
         mutexLock(&g_lock);
         agent_relay_closed(&g_relay, s_slot[index]);
@@ -71,12 +96,14 @@ static bool handle(s32 index)
     const HipcParsedRequest r = hipcParseRequest(base);
     if (r.meta.type == CmifCommandType_Close) return false;
     if (r.meta.type != CmifCommandType_Request) {
+        ALOG(BL_LOG_WARN, "ipc", "message of type %u is not a request: refused", (unsigned)r.meta.type);
         reply(base, AGENT_RC_UNKNOWN_CMD, NULL, 0);
         return true;
     }
     const CmifInHeader *hdr = (const CmifInHeader *)cmifGetAlignedDataStart(r.data.data_words, base);
     const size_t words = (size_t)r.meta.num_data_words * 4;
     if (words < sizeof(CmifInHeader) + 0x10 || hdr->magic != CMIF_IN_HEADER_MAGIC) {
+        ALOG(BL_LOG_WARN, "ipc", "request without a valid header (%u B of data): refused", (unsigned)words);
         reply(base, AGENT_RC_BAD_INPUT, NULL, 0);
         return true;
     }
@@ -103,6 +130,7 @@ static bool handle(s32 index)
     c.out = out;
     c.out_cap = sizeof(out);
 
+    const uint64_t t0 = bl_now_ms();
     uint32_t rc;
     if (s_kind[index] == K_RELAY) {
         mutexLock(&g_lock);
@@ -116,10 +144,16 @@ static bool handle(s32 index)
         mutexUnlock(&g_lock);
         if (cmd == AgentCmd_Hello && !had_session && has_session) s_app = s_handles[index];
     }
-    // Polling commands stay out: they come every second and say nothing.
-    if (cmd != AgentCmd_GetStatus && cmd != AgentCmd_GetLog && cmd != AgentCmd_PopOrder && cmd != AgentCmd_GetRecords)
-        ALOG(BL_LOG_VERBOSE, "ipc", "%s cmd %u: in %u B, out %u B, rc 0x%x", s_kind[index] == K_RELAY ? "bl:link" : "pg:agent",
-             (unsigned)cmd, (unsigned)c.in_len, (unsigned)c.out_len, (unsigned)rc);
+    // Polling commands come every second: Verbose only. A command the agent
+    // cannot take (bad input, unknown) is a Warn; the others are Debug.
+    const bool polling = cmd == AgentCmd_GetStatus || cmd == AgentCmd_GetLog || cmd == AgentCmd_PopOrder ||
+                         cmd == AgentCmd_GetRecords;
+    const BlLogLevel level = (rc == AGENT_RC_BAD_INPUT || rc == AGENT_RC_UNKNOWN_CMD) ? BL_LOG_WARN
+                             : polling                                              ? BL_LOG_VERBOSE
+                                                                                    : BL_LOG_DEBUG;
+    ALOG(level, "ipc", "%s %s (cmd %u): in %u B + %u B buffer, out %u B + %u B buffer, rc 0x%x, %u ms",
+         s_kind[index] == K_RELAY ? "bl:link" : "pg:agent", cmd_name(cmd), (unsigned)cmd, (unsigned)c.in_len,
+         (unsigned)c.buf_len, (unsigned)c.out_len, (unsigned)c.buf_out_len, (unsigned)rc, (unsigned)(bl_now_ms() - t0));
 
     reply(base, rc, out, c.out_len);
     return true;
@@ -134,6 +168,7 @@ static void serve(void *arg)
         ALOG(BL_LOG_ERROR, "ipc", "pg:agent could not be registered (0x%x): PlayGuard cannot reach the agent", (unsigned)rc);
         return;
     }
+    ALOG(BL_LOG_DEBUG, "ipc", "pg:agent registered");
     s_handles[0] = port;
     s_kind[0] = K_PORT_PG;
     s_slot[0] = -1;
@@ -146,6 +181,7 @@ static void serve(void *arg)
         s_kind[1] = K_PORT_RELAY;
         s_slot[1] = -1;
         s_count = 2;
+        ALOG(BL_LOG_DEBUG, "ipc", "bl:link registered");
     } else {
         ALOG(BL_LOG_WARN, "ipc", "bl:link could not be registered (0x%x): other homebrews keep their own connection", (unsigned)rc);
     }
@@ -155,6 +191,7 @@ static void serve(void *arg)
         rc = svcReplyAndReceive(&index, s_handles, s_count, target, UINT64_MAX);
         target = INVALID_HANDLE;
         if (R_FAILED(rc)) {
+            ALOG(BL_LOG_DEBUG, "ipc", "receive failed: 0x%x (session %d, %d open)", (unsigned)rc, (int)index, (int)s_count);
             // A client gone (ended without Close), or the reply could not
             // be delivered: that session is over.
             if (index >= 0 && index < s_count && s_kind[index] != K_PORT_PG && s_kind[index] != K_PORT_RELAY)
@@ -164,13 +201,19 @@ static void serve(void *arg)
         }
         if (s_kind[index] == K_PORT_PG || s_kind[index] == K_PORT_RELAY) {
             Handle session;
-            if (R_FAILED(svcAcceptSession(&session, s_handles[index]))) continue;
+            if (R_FAILED(svcAcceptSession(&session, s_handles[index]))) {
+                ALOG(BL_LOG_WARN, "ipc", "a session could not be accepted");
+                continue;
+            }
+            ALOG(BL_LOG_DEBUG, "ipc", "%s session opened (%d handles before)", s_kind[index] == K_PORT_PG ? "pg:agent" : "bl:link",
+                 (int)s_count);
             if (s_count < MAX_HANDLES) {
                 s_handles[s_count] = session;
                 s_kind[s_count] = s_kind[index] == K_PORT_PG ? K_PG : K_RELAY;
                 s_slot[s_count] = -1;
                 s_count++;
             } else {
+                ALOG(BL_LOG_WARN, "ipc", "no room for another session (%d handles): refused", (int)s_count);
                 svcCloseHandle(session);
             }
             continue;
