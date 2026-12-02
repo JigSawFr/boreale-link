@@ -204,7 +204,10 @@ result is `sd:/config/boreale/latest.conf` (`bl_latest`, a `bl_kv` file with a
 `schema`), read by the homebrews, and the `latest` and `clock` objects of the
 `system` document for Home Assistant. `clock_network` and `clock_user` are the
 seconds the console's clock is ahead of the server's (negative: behind), to the
-second, which is all SNTP's whole seconds give. The checks need the network the
+second, which is all SNTP's whole seconds give. A clock that cannot be read is
+published null (`network_drift_s`, `user_drift_s`) with its Result in
+`network_error` / `user_error` (`clock_network_rc`, `clock_user_rc` in
+`latest.conf`), and the other clock is published all the same. The checks need the network the
 link starts: they wait while the link is off.
 
 ## The update check made for all
