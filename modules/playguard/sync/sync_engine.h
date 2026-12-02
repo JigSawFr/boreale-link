@@ -151,7 +151,7 @@ typedef struct {
 
     // The modules of other homebrews whose orders are subscribed to (relay).
     char        relay_modules[SYNC_RELAY_MODULES][SYNC_RELAY_MODULE_MAX];
-    char        relay_versions[SYNC_RELAY_MODULES][24];
+    char        relay_versions[SYNC_RELAY_MODULES][SYNC_VERSION_MAX];
     bool        relay_open[SYNC_RELAY_MODULES];   // its session is open: it is in `capabilities`
     size_t      n_relay_modules;
 

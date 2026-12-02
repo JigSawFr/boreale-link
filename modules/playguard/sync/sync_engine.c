@@ -901,7 +901,7 @@ static int relay_slot(SyncEngine *e, const char *module)
 void sync_engine_relay_sync(SyncEngine *e, const SyncRelayModule *open, size_t n_open)
 {
     bool was_open[SYNC_RELAY_MODULES];
-    char was_version[SYNC_RELAY_MODULES][24];
+    char was_version[SYNC_RELAY_MODULES][SYNC_VERSION_MAX];
     for (size_t i = 0; i < SYNC_RELAY_MODULES; i++) {
         was_open[i] = e->relay_open[i];
         memcpy(was_version[i], e->relay_versions[i], sizeof(was_version[i]));
@@ -915,7 +915,7 @@ void sync_engine_relay_sync(SyncEngine *e, const SyncRelayModule *open, size_t n
     }
     for (size_t i = 0; i < SYNC_RELAY_MODULES; i++) {
         if (e->relay_open[i] != was_open[i] || (e->relay_open[i] && strcmp(was_version[i], e->relay_versions[i]))) {
-            BL_TRACE(BL_LOG_DEBUG, "sync", "relay module %.20s %s (version %.16s)", e->relay_modules[i],
+            BL_TRACE(BL_LOG_DEBUG, "sync", "relay module %.20s %s (version %.47s)", e->relay_modules[i],
                      e->relay_open[i] ? "opened" : "closed", e->relay_versions[i]);
             e->want_capabilities = true;
         }

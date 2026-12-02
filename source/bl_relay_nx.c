@@ -58,6 +58,12 @@ bool bl_relay_open(const char *module, const char *version, BlRelayHelloReply *r
         bl_relay_close();   // another protocol, a refused module, no room: nothing more to say
         return false;
     }
+    // Hello's field cut a full build's version: the agent gets the whole one apart.
+    // An agent from before the command answers "unknown": it keeps the cut one.
+    if (version && strlen(version) >= BL_RELAY_WIRE_VERSION_MAX && strlen(version) < BL_RELAY_VERSION_MAX) {
+        serviceDispatch(&s_srv, BlRelayCmd_SetVersion, .buffer_attrs = { SfBufferAttr_In | SfBufferAttr_HipcMapAlias },
+                        .buffers = { { version, strlen(version) } });
+    }
     return true;
 }
 
@@ -123,6 +129,24 @@ uint32_t bl_relay_info(BlRelayInfo *out)
     if (R_FAILED(rc)) return rc;
     rc = serviceDispatchOut(&srv, BlRelayCmd_Info, *out);
     serviceClose(&srv);
+    return rc;
+}
+
+uint32_t bl_relay_agent_version(char *out, size_t cap)
+{
+    if (cap) out[0] = '\0';
+    Service srv;
+    Result rc = control_open(&srv);
+    if (R_FAILED(rc)) return rc;
+    char buf[BL_RELAY_VERSION_MAX];
+    memset(buf, 0, sizeof(buf));
+    rc = serviceDispatch(&srv, BlRelayCmd_InfoVersion, .buffer_attrs = { SfBufferAttr_Out | SfBufferAttr_HipcMapAlias },
+                         .buffers = { { buf, sizeof(buf) } });
+    serviceClose(&srv);
+    if (R_SUCCEEDED(rc) && cap) {
+        buf[sizeof(buf) - 1] = '\0';
+        snprintf(out, cap, "%s", buf);
+    }
     return rc;
 }
 
@@ -194,6 +218,12 @@ uint32_t bl_relay_status(BlRelayStatus *out)
 uint32_t bl_relay_info(BlRelayInfo *out)
 {
     memset(out, 0, sizeof(*out));
+    return 1;
+}
+
+uint32_t bl_relay_agent_version(char *out, size_t cap)
+{
+    if (cap) out[0] = '\0';
     return 1;
 }
 

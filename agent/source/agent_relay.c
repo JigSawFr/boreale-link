@@ -5,7 +5,8 @@
 #include <string.h>
 
 _Static_assert(SYNC_ID_LEN == BL_RELAY_ID_LEN, "the console id the relay says is the one the sync engine uses");
-_Static_assert(AGENT_VERSION_MAX == BL_RELAY_VERSION_MAX, "the version a Hello carries");
+_Static_assert(AGENT_VERSION_MAX == BL_RELAY_VERSION_MAX, "the whole version a session carries");
+_Static_assert(BL_APP_VERSION_MAX == AGENT_VERSION_MAX, "the registry's version is as long");
 
 void agent_relay_init(AgentRelay *r)
 {
@@ -166,7 +167,7 @@ static uint32_t info(const AgentRelay *r, AgentCall *c)
     BlRelayInfo i;
     memset(&i, 0, sizeof(i));
     i.protocol = BL_RELAY_PROTOCOL;
-    snprintf(i.version, sizeof(i.version), "%s", r->version);
+    snprintf(i.version, sizeof(i.version), "%.*s", BL_RELAY_WIRE_VERSION_MAX - 1, r->version);   // the whole one: InfoVersion
     i.online = r->online ? 1 : 0;
     i.leaving = r->leaving ? 1 : 0;
     for (int n = 0; n < AGENT_RELAY_SESSIONS; n++) i.modules += r->sessions[n].open ? 1 : 0;
@@ -175,11 +176,35 @@ static uint32_t info(const AgentRelay *r, AgentCall *c)
     return 0;
 }
 
+// The whole version of the homebrew, which Hello's field cut (text, with or without its NUL).
+static uint32_t set_version(AgentRelaySession *s, const AgentCall *c)
+{
+    const char *b = (const char *)c->buf;
+    size_t n = b ? c->buf_len : 0;
+    while (n && b[n - 1] == '\0') n--;
+    if (!n) return AGENT_RC_BAD_INPUT;
+    if (n >= sizeof(s->version)) return AGENT_RC_TOO_LARGE;
+    memcpy(s->version, b, n);
+    s->version[n] = '\0';
+    return 0;
+}
+
+// InfoVersion: the agent's whole version, which Info's field cut.
+static uint32_t info_version(const AgentRelay *r, AgentCall *c)
+{
+    const size_t n = strlen(r->version) + 1;
+    if (!c->buf_out || c->buf_out_cap < n) return AGENT_RC_BAD_INPUT;
+    memcpy(c->buf_out, r->version, n);
+    c->buf_out_len = n;
+    return 0;
+}
+
 uint32_t agent_relay_dispatch(AgentRelay *r, int *slot, uint32_t cmd, AgentCall *c)
 {
     if (cmd == BlRelayCmd_Hello) return hello(r, slot, c);
     switch (cmd) {   // the control commands: no session needed
     case BlRelayCmd_Info:     return info(r, c);
+    case BlRelayCmd_InfoVersion: return info_version(r, c);
     case BlRelayCmd_Shutdown: r->leaving = true; return 0;
     case BlRelayCmd_Resume:   r->leaving = false; return 0;
     default: break;
@@ -190,6 +215,7 @@ uint32_t agent_relay_dispatch(AgentRelay *r, int *slot, uint32_t cmd, AgentCall 
     case BlRelayCmd_Publish:  return publish(s, c);
     case BlRelayCmd_PopOrder: return pop_order(s, c);
     case BlRelayCmd_Status:   return status(r, s, c);
+    case BlRelayCmd_SetVersion: return set_version(s, c);
     case BlRelayCmd_Close:    agent_relay_closed(r, *slot); *slot = -1; return 0;
     default:                  return AGENT_RC_UNKNOWN_CMD;
     }

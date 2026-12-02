@@ -5,7 +5,7 @@ CC      ?= cc
 CFLAGS  ?= -std=gnu11 -Wall -Wextra -Wshadow -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
            -fno-sanitize-recover=undefined
 OUT     := build/tests
-INC     := -Isource -Itests -Imodules/playguard/sync
+INC     := -Isource -Itests -Imodules/playguard/sync -Iagent/source -Itests/stubs
 
 codec_SRC   := source/bl_json.c source/bl_kv.c source/mqtt_packet.c tests/codec/test.c
 session_SRC := source/bl_trace.c source/mqtt_packet.c source/mqtt_client.c source/bl_session.c tests/session/test.c
@@ -25,7 +25,8 @@ rules_SRC   := source/bl_kv.c source/bl_jread.c modules/playguard/sync/sync_rule
 breaks_SRC  := modules/playguard/sync/sync_breaks.c tests/breaks/test.c
 week_SRC    := source/bl_kv.c modules/playguard/sync/sync_week.c tests/week/test.c
 apply_SRC   := modules/playguard/sync/sync_apply.c modules/playguard/sync/sync_conf.c source/bl_kv.c source/bl_link_conf.c tests/apply/test.c
-TESTS       := codec session link_conf app notices cache prefs updates relay latest http ntp agent_conf log rules breaks apply week
+agent_SRC    := agent/source/agent_core.c agent/source/agent_relay.c source/bl_relay.c source/bl_app.c source/bl_kv.c source/bl_log.c source/bl_trace.c modules/playguard/sync/sync_conf.c modules/playguard/sync/sync_records.c tests/agent/test.c
+TESTS       := agent codec session link_conf app notices cache prefs updates relay latest http ntp agent_conf log rules breaks apply week
 
 .PHONY: test clean
 test: $(addprefix $(OUT)/,$(TESTS))
