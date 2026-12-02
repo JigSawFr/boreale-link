@@ -124,6 +124,7 @@ typedef struct {
     // seconds, 0 when unknown.
     bool        breaks_ok;
     uint64_t    at_s;
+    uint16_t    extra_min;   // extra time given today (minutes above the limit it replaced), 0 for none
 } SyncRulesInput;
 
 // The weekly budget's plan for these readings, as sync_rules_effective uses it
@@ -131,7 +132,8 @@ typedef struct {
 // budget applies (rules off, not valid, none set) or the date is not known.
 bool sync_rules_week(const SyncRules *r, const SyncRulesInput *in, SyncWeekPlan *p);
 
-// The effective week: the nominal one lowered by the rules, never above it.
+// The effective week: the nominal one lowered by the rules, never above it
+// (today's extra time, `extra_min`, raises today's limit on top of the rules).
 // The pauses lower today's limit to the end of the block in progress (`breaks`
 // holds what they remember between two calls, in memory; it is reset while
 // they cannot apply). `breaks` may be NULL: no pauses.

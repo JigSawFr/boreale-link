@@ -1676,6 +1676,10 @@ static void rules_tick(uint64_t now, bool app_session)
     in.date = date;
     in.spent_ok = R_SUCCEEDED(sample.session_rc) && R_SUCCEEDED(sample.spent_rc);
     in.spent_s = (uint32_t)(sample.spent_ns / 1000000000ULL);
+    // Extra time given today stays on top of the rules (it is put back at midnight).
+    if (date[0] && in.weekday >= 0 && g_records.extra_weekday == in.weekday && !strcmp(g_records.extra_date, date) &&
+        g_records.extra_base != PT_DAY_NOLIMIT && g_records.extra_value > g_records.extra_base)
+        in.extra_min = (uint16_t)(g_records.extra_value - g_records.extra_base);
     // The weekly budget: what was played, by the ledger and by the play log.
     const bool budget = g_rules.active && g_rules.week_budget_min;
     if (budget) {

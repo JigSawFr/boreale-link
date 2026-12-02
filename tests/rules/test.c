@@ -105,6 +105,37 @@ static SyncRulesPlan plan(const SyncRules *r, const SyncRulesState *s, const uin
     return p;
 }
 
+// Extra time given today stays on top of the rules: the next reading must not
+// take it back (weekday 3 = Wednesday, the limit 60 raised to 90).
+static void test_extra_time_kept(void)
+{
+    const SyncRules r = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60],\"week_budget_min\":300}");
+    SyncRulesInput in = input(3, true, 1200, "2026-12-02", false, 0);
+    in.extra_min = 30;
+    uint16_t eff[7];
+    sync_rules_effective(&r, &in, NULL, eff);
+    CHECK(eff[3] == 90 && eff[2] == 60 && eff[4] == 60);   // today only
+    SyncRulesState s;
+    sync_rules_state_clear(&s);
+    const uint16_t console[7] = { 60, 60, 60, 90, 60, 60, 60 };
+    CHECK(!plan(&r, &s, console, true, eff).write);   // the 90 stays
+    in.extra_min = 0;   // no extra time: the 90 is lowered back, as before
+    sync_rules_effective(&r, &in, NULL, eff);
+    SyncRulesPlan p = plan(&r, &s, console, true, eff);
+    CHECK(p.write && p.days[3] == 60);
+    // No limit that day: nothing to add to.
+    const SyncRules free_day = parse("{\"schema\":1,\"nominal\":[60,60,60,1440,60,60,60]}");
+    in.extra_min = 30;
+    sync_rules_effective(&free_day, &in, NULL, eff);
+    CHECK(eff[3] == NL);
+    // An exhausted weekly budget: the extra time is what is left of today.
+    const SyncRules spent = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60],\"week_budget_min\":60}");
+    in = input(3, true, 0, "2026-12-02", false, 0);
+    in.extra_min = 15;
+    sync_rules_effective(&spent, &in, NULL, eff);
+    CHECK(eff[3] <= 75);
+}
+
 static void test_plan_lowers_at_once(void)
 {
     const SyncRules r = parse("{\"schema\":1,\"nominal\":[60,60,60,60,60,60,60]}");
@@ -568,6 +599,7 @@ int main(void)
     test_parse();
     test_unusable();
     test_effective_not_above_nominal();
+    test_extra_time_kept();
     test_breaks_parse();
     test_breaks_effective();
     test_breaks_off_cases();
