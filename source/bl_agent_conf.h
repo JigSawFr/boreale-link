@@ -1,14 +1,20 @@
 // bl_agent_conf — the agent's own settings, sd:/config/boreale/agent.conf: what
-// it may ask of the network beyond its broker. The version check is off until
-// someone turns it on. The clock check is on: one SNTP sample a day, which
-// compares the console's clocks with a time server and never sets them
-// (setting a clock would reset the play time). check_clock=0 turns it off.
+// it may ask of the network beyond its broker. Both checks are on by default
+// (no file, or a key missing); a key set to 0 turns one off. The clock check is
+// one SNTP sample a day, which compares the console's clocks with a time
+// server and never sets them (setting a clock would reset the play time). A
+// file that already says check_versions=0 stays off: only a homebrew that sets
+// the key changes it.
 //
 //     schema=1
 //     check_versions=1            read the newest Atmosphère, hekate, sys-patch, firmware and
-//                                 boreale-ha (GitHub, switchbrew) every 12 h → latest.conf
+//                                 boreale-ha (GitHub, switchbrew) every 12 h → latest.conf (default)
 //     check_clock=1               compare the clocks with a time server every 24 h → latest.conf (default)
 //     ntp_server=pool.ntp.org     the server for check_clock
+//
+// A homebrew offers the three keys through the setters below, then writes the
+// file with bl_agent_conf_write (after bl_agent_conf_may_write); the agent
+// notices the new file by its date.
 //
 // A bl_kv file with a `schema`: keys a version does not know are kept, a file
 // of a newer schema read but never written over. No allocation.
@@ -45,6 +51,11 @@ bool   bl_agent_conf_may_write(const BlAgentConf *c);
 size_t bl_agent_conf_write(const BlAgentConf *c, char *out, size_t cap);
 // Whether a host name can go to a time server's lookup: letters, digits, '.', '-'.
 bool   bl_agent_ntp_valid(const char *host);
+// Setters for a settings screen. The server is refused (false, nothing
+// changed) when it is not a valid host name; an empty one puts the default back.
+void   bl_agent_conf_set_check_versions(BlAgentConf *c, bool on);
+void   bl_agent_conf_set_check_clock(BlAgentConf *c, bool on);
+bool   bl_agent_conf_set_ntp_server(BlAgentConf *c, const char *host);
 
 #ifdef __cplusplus
 }
