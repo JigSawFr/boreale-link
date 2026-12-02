@@ -11,7 +11,7 @@ void agent_shared_init(AgentShared *s, const char *version)
 {
     memset(s, 0, sizeof(*s));
     snprintf(s->version, sizeof(s->version), "%s", version ? version : "");
-    snprintf(s->status.version, sizeof(s->status.version), "%s", s->version);
+    snprintf(s->status.version, sizeof(s->status.version), "%.*s", AGENT_WIRE_VERSION_MAX - 1, s->version);
 }
 
 static uint32_t push_doc(char *doc, size_t cap, AgentDocInfo *info, const AgentCall *c)
@@ -111,7 +111,8 @@ uint32_t agent_dispatch(AgentShared *s, uint32_t cmd, AgentCall *c)
     c->out_len = 0;
     c->buf_out_len = 0;
     // Everything but Hello needs PlayGuard's session first.
-    if (cmd != AgentCmd_Hello && cmd != AgentCmd_GetStatus && cmd != AgentCmd_GetLog && !s->app_session)
+    if (cmd != AgentCmd_Hello && cmd != AgentCmd_GetStatus && cmd != AgentCmd_GetLog && cmd != AgentCmd_GetVersion &&
+        !s->app_session)
         return AGENT_RC_NO_SESSION;
     switch (cmd) {
     case AgentCmd_Hello: {
@@ -121,11 +122,11 @@ uint32_t agent_dispatch(AgentShared *s, uint32_t cmd, AgentCall *c)
         AgentHello h;
         memset(&h, 0, sizeof(h));
         memcpy(&h, c->in, c->in_len < sizeof(h) ? c->in_len : sizeof(h));
-        h.version[AGENT_VERSION_MAX - 1] = '\0';
+        h.version[AGENT_WIRE_VERSION_MAX - 1] = '\0';
         AgentHelloReply r;
         memset(&r, 0, sizeof(r));
         r.protocol = AGENT_PROTOCOL;
-        snprintf(r.version, sizeof(r.version), "%s", s->version);
+        snprintf(r.version, sizeof(r.version), "%.*s", AGENT_WIRE_VERSION_MAX - 1, s->version);   // the whole one: GetVersion
         snprintf(r.console_id, sizeof(r.console_id), "%s", s->console_id);
         r.online = s->status.link.state == SyncLink_Online;
         // A PlayGuard of another protocol gets the reply (it offers to update
@@ -141,6 +142,24 @@ uint32_t agent_dispatch(AgentShared *s, uint32_t cmd, AgentCall *c)
             s->app_foreground = true;   // it says otherwise when it is not
             s->session_changed = true;
         }
+        return 0;
+    }
+    case AgentCmd_SetAppVersion: {
+        // The whole version, which Hello's field cut: text, with or without its NUL.
+        const char *b = (const char *)c->buf;
+        size_t n = b ? c->buf_len : 0;
+        while (n && b[n - 1] == '\0') n--;
+        if (!n) return AGENT_RC_BAD_INPUT;
+        if (n >= sizeof(s->app_version)) return AGENT_RC_TOO_LARGE;
+        memcpy(s->app_version, b, n);
+        s->app_version[n] = '\0';
+        return 0;
+    }
+    case AgentCmd_GetVersion: {
+        const size_t n = strlen(s->version) + 1;
+        if (!c->buf_out || c->buf_out_cap < n) return AGENT_RC_BAD_INPUT;
+        memcpy(c->buf_out, s->version, n);
+        c->buf_out_len = n;
         return 0;
     }
     case AgentCmd_SetForeground: {

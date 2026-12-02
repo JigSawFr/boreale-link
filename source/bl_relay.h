@@ -43,12 +43,20 @@ typedef enum {
     BlRelayCmd_Info     = 5,   // out: the agent's protocol and version, whether it is online or leaving
     BlRelayCmd_Shutdown = 6,   // leave the broker ("offline" said) and stay away: a manager is about to stop or replace it
     BlRelayCmd_Resume   = 7,   // come back: the update did not happen, or is done (a restart comes back by itself)
+    BlRelayCmd_SetVersion  = 8,   // in buffer: the homebrew's whole version (after Hello, whose copy may be cut)
+    BlRelayCmd_InfoVersion = 9,   // control. out buffer: the agent's whole version, NUL-terminated
 } BlRelayCmd;
 
 // The structures the two sides exchange (the same compiler, the same ABI:
 // aarch64), checked at build time: a change to any of them raises
 // BL_RELAY_PROTOCOL and its size is written here.
-#define BL_RELAY_VERSION_MAX 24
+// The version fields of Hello and Info: frozen at 24, so a full build
+// ("1.10.0-dev.12345+abcdef0", 24 characters) is cut to 23 there. The whole
+// version travels apart (SetVersion, InfoVersion): no structure changes, the
+// protocol stays, and an agent from before these commands (AGENT_RC_UNKNOWN_CMD)
+// keeps the cut version.
+#define BL_RELAY_WIRE_VERSION_MAX 24
+#define BL_RELAY_VERSION_MAX 48     // everywhere else (agent_ipc.h's AGENT_VERSION_MAX)
 #define BL_RELAY_ID_LEN      8      // the console's id: 8 lower-case hex digits
 #define BL_RELAY_SIZE_HELLO       64
 #define BL_RELAY_SIZE_HELLO_REPLY 16
@@ -59,7 +67,7 @@ typedef enum {
 typedef struct {
     uint32_t protocol;
     char     module[BL_APP_MODULE_MAX];
-    char     version[BL_RELAY_VERSION_MAX];   // the homebrew's
+    char     version[BL_RELAY_WIRE_VERSION_MAX];   // the homebrew's, cut at 23
     uint8_t  pad[3];
 } BlRelayHello;
 
@@ -86,7 +94,7 @@ typedef struct {
 // asks before and after: does it answer, which version, which protocol.
 typedef struct {
     uint32_t protocol;                          // BL_RELAY_PROTOCOL of the agent
-    char     version[BL_RELAY_VERSION_MAX];     // the agent's own
+    char     version[BL_RELAY_WIRE_VERSION_MAX];     // the agent's own, cut at 23
     uint8_t  online;                            // its broker connection is up
     uint8_t  leaving;                           // Shutdown was asked and not undone
     uint8_t  modules;                           // homebrews with a session open

@@ -522,7 +522,7 @@ static bool module_read(void)
     }
     snprintf(path, sizeof(path), "sdmc:/%s", app.nro);
     const bool there = exists(path);
-    ALOG(BL_LOG_VERBOSE, "agent", "PlayGuard's registry: unlocked, version %.16s, .nro %s", g_conf_app_version, there ? "present" : "missing");
+    ALOG(BL_LOG_VERBOSE, "agent", "PlayGuard's registry: unlocked, version %.47s, .nro %s", g_conf_app_version, there ? "present" : "missing");
     return there;
 }
 

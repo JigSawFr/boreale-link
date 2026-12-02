@@ -41,7 +41,7 @@ extern "C" {
 
 #define BL_APP_MODULE_MAX  33     // the module: its topics' level, "playguard"
 #define BL_APP_NAME_MAX    65
-#define BL_APP_VERSION_MAX 33
+#define BL_APP_VERSION_MAX 48    // a full build is 24 characters; as SYNC_VERSION_MAX (asserted by the agent)
 #define BL_APP_PATH_MAX    256
 #define BL_APP_REPO_MAX    101    // "owner/name" on GitHub
 #define BL_APP_KEPT_MAX    512    // the lines of keys this version does not know

@@ -52,6 +52,10 @@ uint32_t bl_relay_status(BlRelayStatus *out);
 // its own restart: ask before stopping or replacing it. Off the console they
 // fail (an error code, an empty `out`).
 uint32_t bl_relay_info(BlRelayInfo *out);
+// The agent's whole version in `out` (Info's field cuts a full build at 23
+// characters). An agent from before this command answers an error and `out`
+// stays empty: use Info's.
+uint32_t bl_relay_agent_version(char *out, size_t cap);
 uint32_t bl_relay_shutdown(void);
 uint32_t bl_relay_resume(void);
 

@@ -43,7 +43,15 @@ extern "C" {
 #define AGENT_SIZE_SYNC_INTENT  68
 #define AGENT_SIZE_SYNC_STATUS  264
 #define AGENT_SIZE_SYNC_RECORDS 34
-#define AGENT_VERSION_MAX  24
+// The version fields of AgentHello, AgentHelloReply and AgentStatus: frozen
+// at 24 (they are how two protocols find out they differ), so a full build
+// ("1.10.0-dev.12345+abcdef0", 24 characters) is cut to 23 there. The whole
+// version travels apart, in a buffer (AgentCmd_SetAppVersion, GetVersion):
+// the sizes above stay, AGENT_PROTOCOL with them, and an agent or a PlayGuard
+// from before those commands (answering AGENT_RC_UNKNOWN_CMD) keeps the cut one.
+#define AGENT_WIRE_VERSION_MAX 24
+// Everywhere else (the agent's memory, the registry, the capabilities).
+#define AGENT_VERSION_MAX  SYNC_VERSION_MAX
 #define AGENT_ORDERS_MAX   SYNC_QUEUE_MAX
 // The ring holds the lines of bl_log.h's format ("HH:MM:SS.mmm L module text"); the
 // journal file on the card keeps them whole (BL_LOG_LINE_MAX), this copy is cut.
@@ -75,6 +83,8 @@ typedef enum {
     AgentCmd_ReloadConfig    = 13,  // sync.conf and nro_state.txt changed
     AgentCmd_GetLog          = 14,  // out buffer: the last lines, oldest first, one per line
     AgentCmd_PushGames       = 16,  // in buffer: the games document
+    AgentCmd_SetAppVersion   = 17,  // in buffer: PlayGuard's whole version (after Hello; Hello's copy may be cut)
+    AgentCmd_GetVersion      = 18,  // out buffer: the agent's whole version, NUL-terminated (no session needed)
 } AgentCmd;
 
 // Frozen across protocols, as is its reply: any PlayGuard must be able to
@@ -82,7 +92,7 @@ typedef enum {
 // from a Hello of any size.
 typedef struct {
     uint32_t protocol;
-    char     version[AGENT_VERSION_MAX];   // PlayGuard's
+    char     version[AGENT_WIRE_VERSION_MAX];   // PlayGuard's, cut at 23
 } AgentHello;
 
 // Always answered with success (a reply that comes with an error is not
@@ -90,7 +100,7 @@ typedef struct {
 // protocol, PlayGuard offers to update the agent). Frozen, as AgentHello.
 typedef struct {
     uint32_t protocol;
-    char     version[AGENT_VERSION_MAX];   // the agent's
+    char     version[AGENT_WIRE_VERSION_MAX];   // the agent's, cut at 23
     char     console_id[SYNC_ID_LEN + 1];
     uint8_t  online;
     uint8_t  accepted;
@@ -121,7 +131,7 @@ typedef struct {
     uint8_t    foreground;     // and is in the foreground
     uint8_t    configured;     // sync.conf turns the link on and is complete
     uint8_t    read_only;      // the agent refuses writes (see agent_core.h)
-    char       version[AGENT_VERSION_MAX];
+    char       version[AGENT_WIRE_VERSION_MAX];   // cut at 23: GetVersion has the whole one
     uint64_t   uptime_ms;
 } AgentStatus;
 
