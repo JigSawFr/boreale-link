@@ -1613,25 +1613,35 @@ static bool checks_clock(const BlAgentConf *conf, int64_t now)
     time_clock_snapshot(&clocks);
     // The server's time at the moment the clocks were read.
     const int64_t at = (int64_t)server + (int64_t)((bl_now_ms() - received) / 1000);
-    if (R_FAILED(clocks.network_rc)) {
-        ALOG(BL_LOG_WARN, "clock", "check: the network clock cannot be read (0x%x)", (unsigned)clocks.network_rc);
-        return false;
-    }
+    const bool net_ok = R_SUCCEEDED(clocks.network_rc), user_ok = R_SUCCEEDED(clocks.user_rc);
+    ALOG(BL_LOG_DEBUG, "clock", "snapshot: time:s 0x%x, network 0x%x (module %u, desc %u), user 0x%x (module %u, desc %u), local 0x%x, accurate %d (0x%x), automatic %d (0x%x)",
+         (unsigned)clocks.service_rc, (unsigned)clocks.network_rc, (unsigned)R_MODULE(clocks.network_rc), (unsigned)R_DESCRIPTION(clocks.network_rc),
+         (unsigned)clocks.user_rc, (unsigned)R_MODULE(clocks.user_rc), (unsigned)R_DESCRIPTION(clocks.user_rc), (unsigned)clocks.local_rc,
+         clocks.accuracy, (unsigned)clocks.accuracy_rc, clocks.automatic, (unsigned)clocks.automatic_rc);
+    if (!net_ok)
+        ALOG(BL_LOG_WARN, "clock", "check: the network clock cannot be read (0x%x, module %u, desc %u)%s", (unsigned)clocks.network_rc,
+             (unsigned)R_MODULE(clocks.network_rc), (unsigned)R_DESCRIPTION(clocks.network_rc), user_ok ? ": the user clock is published alone" : "");
+    if (!user_ok)
+        ALOG(BL_LOG_WARN, "clock", "check: the user clock cannot be read (0x%x, module %u, desc %u)", (unsigned)clocks.user_rc,
+             (unsigned)R_MODULE(clocks.user_rc), (unsigned)R_DESCRIPTION(clocks.user_rc));
     BlLatest l;
     mutexLock(&g_lock);
     l = g_latest;
     mutexUnlock(&g_lock);
+    // What could be read is published; what could not carries its code, never a drift of 0.
     l.clock_checked = now;
-    l.clock_network = (int32_t)((int64_t)clocks.network_time - at);
-    l.clock_user = R_SUCCEEDED(clocks.user_rc) ? (int32_t)((int64_t)clocks.user_time - at) : 0;
-    ALOG(BL_LOG_DEBUG, "clock", "ntp %.64s: sample in %u ms, network clock %+d s, user clock %+d s (user rc 0x%x)", conf->ntp_server,
-         (unsigned)(bl_now_ms() - t0), (int)l.clock_network, (int)l.clock_user, (unsigned)clocks.user_rc);
+    l.clock_network_rc = net_ok ? 0 : (uint32_t)clocks.network_rc;
+    l.clock_user_rc = user_ok ? 0 : (uint32_t)clocks.user_rc;
+    l.clock_network = net_ok ? (int32_t)((int64_t)clocks.network_time - at) : 0;
+    l.clock_user = user_ok ? (int32_t)((int64_t)clocks.user_time - at) : 0;
+    ALOG(BL_LOG_DEBUG, "clock", "ntp %.64s: sample in %u ms, network clock %+d s (%s), user clock %+d s (%s)", conf->ntp_server,
+         (unsigned)(bl_now_ms() - t0), (int)l.clock_network, net_ok ? "read" : "unreadable", (int)l.clock_user, user_ok ? "read" : "unreadable");
     snprintf(l.clock_server, sizeof(l.clock_server), "%s", conf->ntp_server);
     mutexLock(&g_lock);
     g_latest = l;
     mutexUnlock(&g_lock);
     latest_save(&l);
-    return true;
+    return net_ok || user_ok;   // neither: nothing was learned, try again later
 }
 
 static void checks_conf(BlAgentConf *conf, uint64_t *mtime)

@@ -16,6 +16,8 @@
 //     clock_network=-2            seconds the network clock is ahead of the server
 //     clock_user=0                the same for the user clock
 //     clock_server=europe.pool.ntp.org
+//     clock_network_rc=0          why the network clock could not be read (a Result), 0 it was
+//     clock_user_rc=0             the same for the user clock
 //
 // A bl_kv file with a `schema`: a key a version does not know is kept and
 // written back, a file of a newer schema read but never written over. A key
@@ -57,6 +59,8 @@ typedef struct {
     int64_t  clock_checked;                 // 0 never: then the drifts below mean nothing
     int32_t  clock_network;
     int32_t  clock_user;
+    uint32_t clock_network_rc;              // 0: read, and clock_network is its drift; else it is not known
+    uint32_t clock_user_rc;
     char     clock_server[BL_LATEST_SERVER_MAX];
     BlKvFile file;
     char     kept[BL_LATEST_KEPT_MAX];
