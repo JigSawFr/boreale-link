@@ -404,7 +404,7 @@ static void system_paths(void)
     sysinfo_get(&si);
     const SysStorage storage = sysinfo_storage(&si);
     g_emummc = storage == SysStorage_EmuMMC;
-    ALOG(BL_LOG_DEBUG, "agent", "system: %s (storage %d), firmware %s", g_emummc ? "emuMMC" : "sysMMC", (int)storage, g_firmware);
+    ALOG(BL_LOG_DEBUG, "agent", "system: %s (storage %d)", g_emummc ? "emuMMC" : "sysMMC", (int)storage);
     snprintf(g_system_dir, sizeof(g_system_dir), DATA_DIR "/nand/%s",
              nand_key_name(storage != SysStorage_Unknown, g_emummc));
     snprintf(NRO_STATE, sizeof(NRO_STATE), "%s/sync/nro_state.txt", g_system_dir);
