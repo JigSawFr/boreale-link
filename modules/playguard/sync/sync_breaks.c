@@ -16,6 +16,14 @@ static uint32_t alarm_for(uint32_t t0_s, const SyncBreaks *b, uint32_t limit_min
     return a < e ? (uint32_t)a : e;
 }
 
+// The limit the console holds for the alarm: whole minutes, rounded up. The
+// console speaks only once the play time reaches it, so a block is over (and
+// the next one starts) only past that, not past the alarm's second.
+static uint32_t alarm_limit_s(uint32_t alarm_s)
+{
+    return (alarm_s + 59u) / 60u * 60u;
+}
+
 static void begin_block(SyncBreaksState *st, uint32_t played_s)
 {
     st->t0_s = played_s;
@@ -77,7 +85,7 @@ SyncBreaksStep sync_breaks_step(SyncBreaksState *st, const SyncBreaks *b, uint32
             st->rested = false;
             const uint32_t a = alarm_for(st->t0_s, b, limit_min);
             // Played on past the alarm, which is below the day's limit: the next one is I minutes on.
-            if (a < day_limit_s(limit_min) && played_s > a) {
+            if (a < day_limit_s(limit_min) && played_s > alarm_limit_s(a)) {
                 begin_block(st, played_s);
                 ev = SyncBreaksEvent_Continued;
             }

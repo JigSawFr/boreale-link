@@ -111,6 +111,23 @@ static void test_continue_past_alarm(void)
     CHECK(s.event == SyncBreaksEvent_None && !s.rule);
 }
 
+// The alarm is written as whole minutes, rounded up: a reading between the
+// alarm and that minute is not yet "played on past it" (the console has not
+// spoken), so the limit stays and the reminder still shows.
+static void test_continue_waits_for_the_written_minute(void)
+{
+    SyncBreaksState st;
+    sync_breaks_reset(&st);
+    SyncBreaksStep s = sync_breaks_step(&st, &B, 1440, 1234, 1000);   // alarm 3034, written as 51 min = 3060
+    CHECK(s.alarm_s == 3034 && s.limit_min == 51);
+    s = sync_breaks_step(&st, &B, 1440, 3040, 1000 + 1806);   // past the alarm, before the written minute
+    CHECK(s.event == SyncBreaksEvent_None && s.alarm_s == 3034 && s.limit_min == 51);
+    s = sync_breaks_step(&st, &B, 1440, 3060, 1000 + 1826);   // at the limit: the console speaks
+    CHECK(s.event == SyncBreaksEvent_None && s.limit_min == 51);
+    s = sync_breaks_step(&st, &B, 1440, 3061, 1000 + 1827);   // played on
+    CHECK(s.event == SyncBreaksEvent_Continued && s.alarm_s == 3061 + 1800 && s.limit_min == 82);
+}
+
 static void test_new_day(void)
 {
     SyncBreaksState st;
@@ -182,6 +199,7 @@ int main(void)
     test_idle_across_sleep();
     test_nothing_played_is_no_pause();
     test_continue_past_alarm();
+    test_continue_waits_for_the_written_minute();
     test_new_day();
     test_clock_never_goes_back();
     test_day_end_clamp();
