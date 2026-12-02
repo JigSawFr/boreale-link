@@ -54,6 +54,7 @@ size_t sync_system_build(const SyncSystem *s, char *out, size_t cap)
     bl_json_kstr_or_null(&j, "hekate", hw ? s->hekate : NULL);
     bl_json_kstr_or_null(&j, "app", s->app_version);
     bl_json_kstr_or_null(&j, "agent", s->agent_version);
+    bl_json_kstr_or_null(&j, "agent_build", s->agent_build);   // added to schema 1: a reader that does not know it skips it
     bl_json_obj_end(&j);
 
     if (s->health) {

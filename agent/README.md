@@ -159,6 +159,13 @@ is built with the kit **beside** it (`../../boreale-kit` from this folder).
 
   PlayGuard's and PlayShelf's `make agent` (and `make`, the .nro with the agent
   bundled in its romfs) do that.
+
+  `AGENT_BUILD` (optional) is the full build, which tells two builds of one
+  version apart (`1.4.0-dev.5+a1b2c3d`). The agent publishes it as
+  `versions.agent_build` of the system document and `console.agent_build` of
+  the state, `null` when unknown, and prints it in its report. Left unset, it
+  is the short commit of this library's checkout. `versions.agent` keeps
+  meaning the version alone.
 - **From this repository**, as the CI and a release do: check boreale-kit out at the
   commit `KIT_REF` names, next to this repository, then `make` here and
   `AGENT_VERSION=1.2.0 ./dist.sh`.
