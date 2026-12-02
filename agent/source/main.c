@@ -386,6 +386,11 @@ static void load_conf(void)
 // order of PlayGuard's and does not announce it.
 static bool g_module_on;
 
+// The `version` PlayGuard wrote in that file at its last start: what the
+// documents say of the app when no session has said it since the agent
+// started (remember_app_version).
+static char g_conf_app_version[AGENT_VERSION_MAX];
+
 static bool module_read(void)
 {
     static BlApp app;
@@ -395,6 +400,9 @@ static bool module_read(void)
     const size_t n = read_file(path, g_text, sizeof(g_text));
     bl_app_defaults(&app);
     if (n) bl_app_parse(&app, g_text, n);
+    // Kept even when the module is off (the app is installed, only its .nro or
+    // `publish` says otherwise); a read that failed keeps the last one.
+    if (n && app.version[0]) snprintf(g_conf_app_version, sizeof(g_conf_app_version), "%s", app.version);
     if (!bl_app_unlocks(&app)) return false;
     snprintf(path, sizeof(path), "sdmc:/%s", app.nro);
     return exists(path);
@@ -593,8 +601,9 @@ static bool profile_days(void *ctx, const char *name, uint16_t days[7]);
 
 static void readings_nickname(char out[0x80]);
 
-// PlayGuard's version as its last session said it (kept after it closes);
-// the state and the system documents both publish it.
+// PlayGuard's version: its session's Hello when there is one (kept after it
+// closes), else the `version` of its registry file, which survives an agent
+// restart; the state and the system documents both publish it.
 static char g_app_version[AGENT_VERSION_MAX];
 
 static const char *remember_app_version(void)
@@ -603,7 +612,8 @@ static const char *remember_app_version(void)
     if (g_shared.app_session && g_shared.app_version[0])
         snprintf(g_app_version, sizeof(g_app_version), "%s", g_shared.app_version);
     mutexUnlock(&g_lock);
-    return g_app_version[0] ? g_app_version : NULL;
+    if (g_app_version[0]) return g_app_version;
+    return g_conf_app_version[0] ? g_conf_app_version : NULL;
 }
 
 static size_t own_state(char *out, size_t cap)
