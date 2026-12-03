@@ -88,6 +88,7 @@ typedef enum {
     SyncReason_Busy,                 // PlayGuard could not take it now; try again
     SyncReason_BreaksOff,            // the pause's length needs the pauses on
     SyncReason_NoRules,              // the pauses and the weekly budget are kept in rules.json, which is not there (or not readable)
+    SyncReason_Expired,              // a retained one-shot order (extra time, a press) older than the delay: ignored, cleared on the broker
 } SyncReason;
 
 // Bytes of `payload` (not NUL-terminated) for `entity`. On success *out is
@@ -107,6 +108,48 @@ bool sync_intent_harmless(SyncIntentKind kind);
 bool sync_intent_is_breaks(SyncIntentKind kind);
 // The same for the weekly budget (rules.json's `week_budget_min`).
 bool sync_intent_is_week_budget(SyncIntentKind kind);
+
+// ---- the order's envelope and its shelf life ----
+//
+// An order is either plain text (the scalars above: the original form, always
+// accepted) or a versioned JSON object, which carries when it was sent:
+//
+//     {"schema":1,"ts":1764797000,"value":"45"}
+//
+// `ts` is POSIX seconds on the sender's clock, `value` the plain text above
+// (a string, or a number written as is), unknown members are skipped. A
+// `schema` above SYNC_ORDER_SCHEMA is not read (Invalid, never guessed at);
+// an object without `schema` or `value` is Invalid; text that is not a JSON
+// object at all is taken as plain text.
+#define SYNC_ORDER_SCHEMA         1
+// How long a retained one-shot order waits for its console, in minutes
+// (sync.conf's `order_ttl_min`; 0 = it never expires).
+#define SYNC_ORDER_TTL_MIN        30
+#define SYNC_ORDER_TTL_MAX        1440
+// The console's clock may be off from the sender's: an order is kept this
+// many seconds longer than its delay, and one stamped in the console's future
+// is fresh.
+#define SYNC_ORDER_SKEW_S         300
+
+typedef struct {
+    int     schema;   // 0 plain text, else the envelope's
+    int64_t ts;       // POSIX seconds the sender stamped, 0 none
+} SyncOrderMeta;
+
+// Splits `payload` into the plain text for sync_apply_parse (into `value`,
+// '\0' ended, `cap` bytes) and its envelope. None, or Invalid (see above, or
+// when `value` does not fit).
+SyncReason sync_order_unwrap(const char *payload, size_t len, char *value, size_t cap, SyncOrderMeta *meta);
+// The intent is a one-shot that adds up when it is repeated or comes late
+// (extra time, no more play today, lock now, a button press): the ones a
+// retained order must not carry over a long absence. Settings (limits, the
+// bedtime, switches) are not: they stay retained, without delay.
+bool sync_intent_is_one_shot(SyncIntentKind kind);
+// A one-shot order stamped `ts` is too old at `now_posix` (the console's
+// clock, 0 when unknown) for a delay of `ttl_min` minutes. Never when the
+// order has no stamp, the delay is 0, the clock is unknown, or the stamp is
+// not in the past (the clocks differ: it is fresh).
+bool sync_order_expired(uint64_t now_posix, int64_t ts, uint32_t ttl_min);
 
 // "out_of_range" …, as the protocol names them.
 const char *sync_reason_name(SyncReason r);

@@ -114,6 +114,8 @@ typedef struct {
     uint32_t group;       // the order whose console call carries this one
     bool     in_flight;
     uint64_t received_ms;
+    int64_t  ts;          // POSIX seconds the sender stamped on it (its envelope), 0 none
+    bool     bad_envelope;  // its envelope could not be read: refused at the next turn
 } SyncQueued;
 
 typedef struct {

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "bl_jread.h"
 #include "sync_breaks.h"
 #include "sync_conf.h"
 #include "sync_week.h"
@@ -320,6 +321,68 @@ bool sync_intent_harmless(SyncIntentKind kind)
     return kind == SyncIntent_SyncNow || kind == SyncIntent_ExportReport;
 }
 
+SyncReason sync_order_unwrap(const char *payload, size_t len, char *value, size_t cap, SyncOrderMeta *meta)
+{
+    meta->schema = 0;
+    meta->ts = 0;
+    BlJTok t[16];
+    size_t a = 0;
+    while (a < len && payload[a] == ' ') a++;
+    const int n = (a < len && payload[a] == '{') ? bl_jread_parse(payload, len, t, 16) : -1;
+    if (n == -2) return SyncReason_Invalid;   // an object with more members than an order has
+    if (n < 1 || t[0].type != BlJ_Obj) {      // plain text
+        if (len >= cap) return SyncReason_Invalid;
+        memcpy(value, payload, len);
+        value[len] = '\0';
+        return SyncReason_None;
+    }
+    int64_t schema = 0, ts = 0;
+    bool has_value = false;
+    int i = 1;
+    for (int k = 0; k < t[0].size && i < n; k++) {
+        const int key = i, val = i + 1;
+        if (val >= n) break;
+        if (bl_jread_eq(payload, &t[key], "schema")) {
+            if (!bl_jread_int(payload, &t[val], &schema)) return SyncReason_Invalid;
+        } else if (bl_jread_eq(payload, &t[key], "ts")) {
+            if (!bl_jread_int(payload, &t[val], &ts)) return SyncReason_Invalid;
+        } else if (bl_jread_eq(payload, &t[key], "value")) {
+            if (t[val].type == BlJ_Str) {
+                // bl_jread_str cuts what does not fit; an order is never cut.
+                if ((size_t)(t[val].end - t[val].start) >= cap || !bl_jread_str(payload, &t[val], value, cap))
+                    return SyncReason_Invalid;
+            } else if (t[val].type == BlJ_Prim) {
+                const size_t vl = (size_t)(t[val].end - t[val].start);
+                if (vl >= cap) return SyncReason_Invalid;
+                memcpy(value, payload + t[val].start, vl);
+                value[vl] = '\0';
+            } else {
+                return SyncReason_Invalid;
+            }
+            has_value = true;
+        }
+        i = bl_jread_skip(t, n, val);   // the next key; what is not known is skipped
+    }
+    if (schema < 1 || !has_value) return SyncReason_Invalid;
+    meta->schema = (int)(schema > 0x7FFF ? 0x7FFF : schema);
+    if (schema > SYNC_ORDER_SCHEMA) return SyncReason_Invalid;   // a newer envelope: not read
+    meta->ts = ts > 0 ? ts : 0;
+    return SyncReason_None;
+}
+
+bool sync_intent_is_one_shot(SyncIntentKind kind)
+{
+    return kind == SyncIntent_BonusTime || kind == SyncIntent_StopToday || kind == SyncIntent_LockNow ||
+           kind == SyncIntent_SyncNow || kind == SyncIntent_ExportReport;
+}
+
+bool sync_order_expired(uint64_t now_posix, int64_t ts, uint32_t ttl_min)
+{
+    if (ttl_min == 0 || ts <= 0 || now_posix == 0) return false;
+    if ((int64_t)now_posix <= ts) return false;
+    return (int64_t)now_posix - ts > (int64_t)ttl_min * 60 + SYNC_ORDER_SKEW_S;
+}
+
 const char *sync_reason_name(SyncReason r)
 {
     switch (r) {
@@ -344,6 +407,7 @@ const char *sync_reason_name(SyncReason r)
         case SyncReason_BreaksOff: return "breaks_off";
         case SyncReason_NoRules: return "no_rules";
         case SyncReason_Busy: return "busy";
+        case SyncReason_Expired: return "expired";
     }
     return "unknown";
 }

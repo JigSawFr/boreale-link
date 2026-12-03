@@ -91,6 +91,7 @@ typedef struct {
     bool       publish_serial;          // the serial number, with publish_hardware
     bool       ha_discovery;            // Home Assistant MQTT discovery
     uint16_t   poll_s;                  // state refresh, 10..300
+    uint16_t   order_ttl_min;           // how long a retained one-shot order (extra time, a press) waits for the console, 0 never expires
     char       topic_prefix[SYNC_PREFIX_MAX];      // "boreale"
     char       discovery_prefix[SYNC_PREFIX_MAX];  // "homeassistant"
     // The prefix of the tree a schema-1 file published under, until the
