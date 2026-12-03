@@ -35,9 +35,15 @@ check() {   # check <name> <file> <regex> [seconds]
 say() { printf '%s\n' "$1" >&3; }
 
 printf 'listener %s 127.0.0.1\nallow_anonymous true\npersistence false\n' "$PORT" > "$WORK/mosquitto.conf"
-mosquitto -c "$WORK/mosquitto.conf" > "$WORK/mosquitto.log" 2>&1 &
-PIDS+=($!)
+MOSQUITTO=$(command -v mosquitto || echo /usr/sbin/mosquitto)   # /usr/sbin is not always on a user's PATH
+"$MOSQUITTO" -c "$WORK/mosquitto.conf" > "$WORK/mosquitto.log" 2>&1 &
+BROKER=$!
+PIDS+=($BROKER)
 sleep 1
+if ! kill -0 "$BROKER" 2>/dev/null; then
+    echo "FAIL the broker did not start:"; cat "$WORK/mosquitto.log"
+    exit 1
+fi
 mosquitto_sub -p "$PORT" -v -t "$BASE/#" -F '%t %r %p' > "$WORK/topics" 2>&1 &
 PIDS+=($!)
 mosquitto_sub -p "$PORT" -v -t 'homeassistant/#' -F '%t %p' > "$WORK/discovery" 2>&1 &
