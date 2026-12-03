@@ -82,6 +82,9 @@ static void console(BlJson *j, const SyncSnapshot *s)
     version(j, "firmware", versions, false);
     version(j, "atmosphere", versions, true);
     bl_json_kstr_or_null(j, "app_version", s->app_version);
+    // The agent notes the sessions of PlayGuard (sync_seen.h); the app's own snapshot leaves them null.
+    bl_json_kint_or_null(j, "app_launched", s->app_launched > 0, (int64_t)s->app_launched);
+    bl_json_kint_or_null(j, "app_closed", s->app_closed > 0, (int64_t)s->app_closed);
     bl_json_kstr_or_null(j, "agent_version", s->agent_version);
     bl_json_kstr_or_null(j, "agent_build", s->agent_build);
     bl_json_kbool_or_null(j, "emummc", s->sys && s->sys->emummc_valid, s->sys && s->sys->emummc);
