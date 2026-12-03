@@ -56,6 +56,7 @@
 #include "sync_system.h"
 #include "sync_notices.h"
 #include "sync_rules.h"
+#include "sync_seen.h"
 #include "sync_titles.h"
 #include "sync_watch.h"
 #include "core/sysinfo.h"
@@ -81,7 +82,7 @@
 static char g_system_dir[64];
 static char NRO_STATE[96], AGENT_STATE[96], AGENT_EVENTS[96], NAMES[96], INTEGRATION[96], AGENT_WATCHDOG[96];
 static char ICONS[96], AGENT_ICONS[96], TITLES[96];
-static char RULES_JSON[96], RULES_STATE[96], WEEK_LEDGER[96];   // the local rules: PlayGuard's, and the agent's record
+static char RULES_JSON[96], RULES_STATE[96], WEEK_LEDGER[96], APP_SEEN[96];   // the local rules: PlayGuard's, and the agent's record
 static bool g_emummc;
 
 #define ACTIVITY_EVERY_MS (5 * 60 * 1000ULL)
@@ -419,6 +420,7 @@ static void system_paths(void)
     snprintf(RULES_JSON, sizeof(RULES_JSON), "%s/rules.json", g_system_dir);
     snprintf(RULES_STATE, sizeof(RULES_STATE), "%s/sync/rules_state.txt", g_system_dir);
     snprintf(WEEK_LEDGER, sizeof(WEEK_LEDGER), "%s/sync/week_ledger.txt", g_system_dir);
+    snprintf(APP_SEEN, sizeof(APP_SEEN), "%s/sync/app_seen.txt", g_system_dir);
 }
 
 // ---- the agent's state ----
@@ -735,6 +737,40 @@ static void readings_nickname(char out[0x80]);
 // restart; the state and the system documents both publish it.
 static char g_app_version[AGENT_VERSION_MAX];
 
+// When PlayGuard last opened and closed, from the sessions the agent saw
+// (sync_seen.h): kept on the SD card so that a restarted agent, or a console
+// restarted with PlayGuard closed, still says it. The state document's
+// console.app_launched and console.app_closed.
+static SyncSeen g_seen;
+
+static void seen_load(void)
+{
+    char text[SYNC_SEEN_KEPT_MAX + 128];
+    const size_t n = read_file(APP_SEEN, text, sizeof(text));
+    sync_seen_parse(&g_seen, n ? text : "", n);
+    ALOG(BL_LOG_DEBUG, "ipc", "PlayGuard seen: opened %llu, closed %llu%s", (unsigned long long)g_seen.launched,
+         (unsigned long long)g_seen.closed, sync_seen_may_write(&g_seen) ? "" : " (file of a newer schema, kept as it is)");
+}
+
+// `opened`: the session just opened, else closed.
+static void seen_note(bool opened)
+{
+    u64 now = 0;
+    if (!time_local_now(&now, NULL) || !now) {
+        ALOG(BL_LOG_WARN, "ipc", "PlayGuard %s: the clock is not known, the time is not noted", opened ? "opened" : "closed");
+        return;
+    }
+    if (!(opened ? sync_seen_opened(&g_seen, now) : sync_seen_closed(&g_seen, now))) return;
+    char out[SYNC_SEEN_KEPT_MAX + 128];
+    const size_t n = sync_seen_write(&g_seen, out, sizeof(out));
+    if (!n) {
+        ALOG(BL_LOG_DEBUG, "ipc", "PlayGuard seen: not written (%s)", sync_seen_may_write(&g_seen) ? "does not fit" : "newer schema");
+        return;
+    }
+    if (!write_file(APP_SEEN, out, n)) ALOG(BL_LOG_WARN, "ipc", "cannot write app_seen.txt");
+    else ALOG(BL_LOG_VERBOSE, "ipc", "PlayGuard seen: app_seen.txt written (%u B)", (unsigned)n);
+}
+
 static const char *remember_app_version(void)
 {
     mutexLock(&g_lock);
@@ -795,6 +831,8 @@ static size_t own_state(char *out, size_t cap)
     s.sys = &si;
     s.nickname = nickname;
     s.app_version = remember_app_version();
+    s.app_launched = g_seen.launched;
+    s.app_closed = g_seen.closed;
     s.agent_version = AGENT_VERSION;
     s.agent_build = AGENT_BUILD;
     s.read_only = !may_write();
@@ -2156,6 +2194,7 @@ static void hand_over(void)
     if (session_changed) {
         if (session) {
             ALOG(BL_LOG_INFO, "ipc", "PlayGuard opened (%s)", app_version);
+            seen_note(true);
         } else {
             mutexLock(&g_lock);
             n_waiting = agent_take_closed(&g_shared, waiting, AGENT_ORDERS_MAX);
@@ -2169,6 +2208,7 @@ static void hand_over(void)
             }
             reload(true);   // what PlayGuard saved last
             ALOG(BL_LOG_INFO, "ipc", "PlayGuard closed");
+            seen_note(false);
         }
         // The orders kept on the broker come again: to PlayGuard now that
         // it is there, or to the agent now that it is gone.
@@ -2389,6 +2429,7 @@ int main(int argc, char **argv)
     }
     load_conf();
     load_records();
+    seen_load();
     g_module_on = module_read();
     agent_ipc_start();
     wall_read(bl_now_ms());
