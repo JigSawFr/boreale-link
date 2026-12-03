@@ -253,8 +253,8 @@ shared broker settings; `tests/app` the registry's files; `tests/cache` the
 shared cache of icons and names; `tests/prefs` the shared look;
 `tests/updates` the update check's file; `tests/latest` the agent's readings (file, version of a tag, a redirect and switchbrew's table, read in pieces); `tests/agent_conf` its settings; `tests/log` the journal's lines, levels, buffer and rotation; `tests/rules` the play timer's local rules (`rules.json`, the week to write, the agent's record); `tests/breaks` the eye-care pauses; `tests/apply` the orders for them and for the weekly budget (`break_interval`, `break_pause`, `week_budget`); `tests/http` the GET over a scripted stream (a head of several KB, a redirect, the body in pieces, failures); `tests/ntp` the SNTP packet's checks; `tests/notices` the JSON reader and
 the shared bell's files; `tests/relay` the relay's module and topic rules and its
-queue of orders; `tests/session` runs the session against a fake
-broker kept in memory, with a scripted clock. CI runs them under gcc and
+queue of orders; `tests/orders` the order's versioned envelope and its shelf life (`sync_order_unwrap`, `sync_order_expired`, `order_ttl_min`); `tests/session` runs the session against a fake
+broker kept in memory, with a scripted clock (`tests/session/fake_broker.h`, which `tests/engine` shares to run the sync engine's orders: expiry, live orders, clocks). CI runs them under gcc and
 clang, and builds every source for the Switch in devkitPro's image.
 
 ## License

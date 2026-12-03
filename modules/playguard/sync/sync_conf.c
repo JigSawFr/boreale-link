@@ -20,6 +20,7 @@ void sync_conf_defaults(SyncConf *c)
     c->remote_timer_writes = c->publish_report = c->publish_serial = true;
     c->ha_discovery = true;
     c->poll_s = 30;
+    c->order_ttl_min = 30;   // SYNC_ORDER_TTL_MIN
     copy(c->topic_prefix, sizeof(c->topic_prefix), "boreale");
     copy(c->discovery_prefix, sizeof(c->discovery_prefix), "homeassistant");
     c->log_level = 1;
@@ -130,6 +131,8 @@ static void on_kv(void *vctx, const char *key, const char *value)
         if (bl_parse_bool(value, &b)) c->ha_discovery = b;
     } else if (!strcmp(key, "poll_s")) {
         if (bl_parse_uint(value, 10, 300, &u)) c->poll_s = (uint16_t)u;
+    } else if (!strcmp(key, "order_ttl_min")) {
+        if (bl_parse_uint(value, 0, 1440, &u)) c->order_ttl_min = (uint16_t)u;
     } else if (!strcmp(key, "legacy_prefix")) {
         if (strlen(value) < sizeof(c->legacy_prefix) && prefix_valid(value))
             copy(c->legacy_prefix, sizeof(c->legacy_prefix), value);
@@ -176,11 +179,12 @@ size_t sync_conf_write(const SyncConf *c, char *out, size_t cap)
         "publish_serial=%d\n"
         "ha_discovery=%d\n"
         "poll_s=%u\n"
+        "order_ttl_min=%u\n"
         "log_level=%d\n"
         "%s%s%s",
         SYNC_CONF_SCHEMA, sync_policy_name(c->policy), c->remote_timer_writes,
         c->publish_report, c->publish_activity, c->publish_games, c->publish_icons, c->publish_console, c->publish_network,
-        c->publish_hardware, c->publish_serial, c->ha_discovery, (unsigned)c->poll_s, c->log_level,
+        c->publish_hardware, c->publish_serial, c->ha_discovery, (unsigned)c->poll_s, (unsigned)c->order_ttl_min, c->log_level,
         c->legacy_prefix[0] ? "legacy_prefix=" : "", c->legacy_prefix, c->legacy_prefix[0] ? "\n" : "");
     if (n < 0 || (size_t)n >= cap) return 0;
     BlKvFile kept = c->file;

@@ -486,9 +486,10 @@ static void load_conf(void)
     g_conf.emummc = g_emummc;   // this system's device (sync_conf_device_id)
     g_conf_mtime = mtime_of(CONF_PATH);
     g_link_mtime = mtime_of(LINK_PATH);
-    ALOG(BL_LOG_DEBUG, "conf", "sync.conf %u B, link.conf %u B: %s, link %s, %.64s:%u %s, policy %d, poll %u s",
+    ALOG(BL_LOG_DEBUG, "conf", "sync.conf %u B, link.conf %u B: %s, link %s, %.64s:%u %s, policy %d, poll %u s, order delay %u min",
          (unsigned)n, (unsigned)l, g_conf_ok ? "read" : "unreadable", g_conf.enabled ? "on" : "off", g_conf.host,
-         (unsigned)g_conf.port, g_conf.tls ? "tls" : "tcp", (int)g_conf.policy, (unsigned)g_conf.poll_s);
+         (unsigned)g_conf.port, g_conf.tls ? "tls" : "tcp", (int)g_conf.policy, (unsigned)g_conf.poll_s,
+         (unsigned)g_conf.order_ttl_min);
     ALOG(BL_LOG_VERBOSE, "conf", "publish: activity %d, games %d, icons %d, serial %d; remote timer writes %d, ha discovery %d",
          g_conf.publish_activity, g_conf.publish_games, g_conf.publish_icons, g_conf.publish_serial,
          g_conf.remote_timer_writes, g_conf.ha_discovery);

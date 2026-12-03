@@ -41,6 +41,19 @@ boreale-kit's `tests/sysmodule_flow/`).
 - Carries out orders **only under the *auto* policy**, through the same gate,
   unlock and relock as PlayGuard (`modules/playguard/sync/sync_exec.c`). Under *ask*,
   orders wait on the broker until PlayGuard opens and asks on the console.
+- Lets a retained **one-shot order expire** (extra time, "no more play today",
+  lock now, a button press): an order sent while the console was away waits on
+  the broker and would be carried out at its return, days later. The order
+  can say when it was sent, as a versioned JSON object
+  (`{"schema":1,"ts":1764797000,"value":"45"}`; `ts` in POSIX seconds, plain
+  text stays accepted and is never judged). One retained longer than
+  `order_ttl_min` in `sync.conf` (30 minutes, `0` never expires), plus five
+  minutes for the console's clock, is not carried out: the agent clears it on
+  the broker, reports it as an event refused with the reason `expired` and
+  journals it at Info level. A live order, a stamp in the console's future or
+  an unknown console clock are never expired, and the settings (limits,
+  bedtime, switches) stay retained without a delay. An envelope with a newer
+  `schema` is refused as `invalid`, never guessed at.
 - Puts the usual limit back by itself the day after extra time, as PlayGuard
   does (not while the lower limit would stop the game in progress, on the
   same weekday a week later). The day after "no more play today", or when

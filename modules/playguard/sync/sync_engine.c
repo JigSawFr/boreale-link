@@ -335,14 +335,31 @@ static void on_message(void *user, const MqttPublish *msg)
         return;
     }
 
+    // Plain text, or an envelope that says when the order was sent.
+    char value[SYNC_PAYLOAD_MAX];
+    SyncOrderMeta meta;
+    const SyncReason unwrapped = sync_order_unwrap((const char *)msg->payload, msg->payload_len, value, sizeof(value), &meta);
+    if (unwrapped != SyncReason_None) {
+        // Not read, not guessed at: refused, which also clears it on the broker.
+        BL_TRACE(BL_LOG_WARN, "sync", "order %.40s: its envelope is not read (%s, schema %d, newest known %d)", entity,
+                 sync_reason_name(unwrapped), meta.schema, SYNC_ORDER_SCHEMA);
+        meta.ts = 0;
+        const size_t n = msg->payload_len < sizeof(value) - 1 ? msg->payload_len : sizeof(value) - 1;
+        memcpy(value, msg->payload, n);
+        value[n] = '\0';
+        meta.schema = -1;   // queued only to be refused
+    } else {
+        BL_TRACE(BL_LOG_VERBOSE, "sync", "order %.40s: %s", entity,
+                 !meta.schema ? "plain text" : meta.ts ? "envelope, stamped" : "envelope, no stamp");
+    }
+
     // An order stays retained until it is done: a new subscription (a
     // replay, a new connection) hands it over again, RETAIN 1, while it is
     // carried out. Already taken. A press while it runs comes live, RETAIN 0.
     if (msg->retain)
         for (size_t i = 0; i < SYNC_QUEUE_MAX; i++) {
             const SyncQueued *q = &e->queue[i];
-            if (q->id && q->in_flight && !strcmp(q->entity, entity) && strlen(q->payload) == msg->payload_len &&
-                !memcmp(q->payload, msg->payload, msg->payload_len)) {
+            if (q->id && q->in_flight && !strcmp(q->entity, entity) && !strcmp(q->payload, value) && q->ts == meta.ts) {
                 BL_TRACE(BL_LOG_VERBOSE, "sync", "order %.40s already under way: replay ignored", entity);
                 return;
             }
@@ -362,15 +379,16 @@ static void on_message(void *user, const MqttPublish *msg)
     }
     memset(slot, 0, sizeof(*slot));
     memcpy(slot->entity, entity, en + 1);
-    memcpy(slot->payload, msg->payload, msg->payload_len);
-    slot->payload[msg->payload_len] = '\0';
+    memcpy(slot->payload, value, strlen(value) + 1);
+    slot->ts = meta.ts;
+    slot->bad_envelope = meta.schema < 0;
     slot->retained = msg->retain;
     slot->id = e->next_id++;
     if (e->next_id == 0) e->next_id = 1;
     slot->group = slot->id;
     slot->received_ms = e->now_ms();
-    BL_TRACE(BL_LOG_DEBUG, "sync", "order #%u queued: %.40s%s (%u B)", (unsigned)slot->id, entity, msg->retain ? ", retained" : "",
-             (unsigned)msg->payload_len);
+    BL_TRACE(BL_LOG_DEBUG, "sync", "order #%u queued: %.40s%s (%u B)%s", (unsigned)slot->id, entity,
+             msg->retain ? ", retained" : "", (unsigned)msg->payload_len, slot->ts ? ", stamped" : "");
 }
 
 // ---- orders ----
@@ -544,11 +562,33 @@ static void process_orders(SyncEngine *e)
         SyncQueued *q = next_order(e);
         if (!q || !bl_session_online(&e->session)) return;
         SyncIntent in;
+        if (q->bad_envelope) {
+            reject(e, q, SyncReason_Invalid);
+            continue;
+        }
         const SyncReason parsed = sync_apply_parse(q->entity, q->payload, strlen(q->payload), &in);
         if (parsed != SyncReason_None) {
             BL_TRACE(BL_LOG_DEBUG, "sync", "order %.40s does not parse: %s", q->entity, sync_reason_name(parsed));
             reject(e, q, parsed);
             continue;
+        }
+        // A one-shot order that waited on the broker for the console to come
+        // back (RETAIN 1) is too old to be what was meant: not carried out.
+        // A live one is fresh whatever the clocks say, and a setting (a limit,
+        // a switch) stays retained without a delay.
+        if (!sync_intent_is_one_shot(in.kind)) {
+            BL_TRACE(BL_LOG_VERBOSE, "sync", "order %.40s is a setting: no delay", q->entity);
+        } else if (!q->retained || !q->ts) {
+            BL_TRACE(BL_LOG_VERBOSE, "sync", "order %.40s: %s, no delay checked", q->entity, q->retained ? "no stamp" : "live");
+        } else if (sync_order_expired(now_posix(e), q->ts, e->conf.order_ttl_min)) {
+            const int64_t age = (int64_t)now_posix(e) - q->ts;
+            BL_TRACE(BL_LOG_INFO, "sync", "order %.40s expired: sent %lld s ago, delay %u min (clocks may differ by %u s): ignored, cleared on the broker",
+                     q->entity, (long long)age, (unsigned)e->conf.order_ttl_min, (unsigned)SYNC_ORDER_SKEW_S);
+            reject(e, q, SyncReason_Expired);
+            continue;
+        } else {
+            BL_TRACE(BL_LOG_DEBUG, "sync", "order %.40s is %lld s old (delay %u min): kept", q->entity,
+                     (long long)((int64_t)now_posix(e) - q->ts), (unsigned)e->conf.order_ttl_min);
         }
         // A report the host cannot write here (it reads the console on
         // another thread) goes to it like an order.
