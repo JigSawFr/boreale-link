@@ -10,6 +10,7 @@ PORT=${PORT:-18831}
 ID=a1b2c3d4
 BASE=boreale/$ID
 WORK=$(mktemp -d)
+chmod 755 "$WORK"   # the broker package may run as its own user
 FAILED=0
 PIDS=()
 
