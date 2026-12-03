@@ -206,9 +206,9 @@ static void read_dock(ConsoleLive *out)
     if (out->docked >= 0) return;
     stage_begin("apm (performance mode)");
     if (OK(apmInitialize())) {
-        ApmPerformanceMode mode = ApmPerformanceMode_Invalid;
-        if (OK(apmGetPerformanceMode(&mode)) && mode != ApmPerformanceMode_Invalid)
-            out->docked = mode == ApmPerformanceMode_Boost;
+        ApmPerformanceMode perf = ApmPerformanceMode_Invalid;
+        if (OK(apmGetPerformanceMode(&perf)) && perf != ApmPerformanceMode_Invalid)
+            out->docked = perf == ApmPerformanceMode_Boost;
         apmExit();
     }
     stage_end();
