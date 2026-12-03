@@ -3,7 +3,7 @@ name: pr-title
 # PRs are squash-merged, so the PR title becomes the commit message: it must
 # be a conventional commit with a scope (feat(session): …, fix(json): …).
 on:
-  pull_request_target:
+  pull_request:
     types: [ opened, edited, synchronize, reopened ]
   # In the merge queue the title was already checked: the job is skipped,
   # which a required check counts as passed, rather than never reporting.
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   conventional-title:
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
