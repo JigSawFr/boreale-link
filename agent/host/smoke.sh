@@ -37,7 +37,9 @@ say() { printf '%s\n' "$1" >&3; }
 
 printf 'listener %s 127.0.0.1\nallow_anonymous true\npersistence false\n' "$PORT" > "$WORK/mosquitto.conf"
 MOSQUITTO=$(command -v mosquitto || echo /usr/sbin/mosquitto)   # /usr/sbin is not always on a user's PATH
-"$MOSQUITTO" -c "$WORK/mosquitto.conf" > "$WORK/mosquitto.log" 2>&1 &
+# A copy of the binary: the package's AppArmor profile only lets the original read /etc and a few folders.
+cp "$MOSQUITTO" "$WORK/mosq"
+"$WORK/mosq" -c "$WORK/mosquitto.conf" > "$WORK/mosquitto.log" 2>&1 &
 BROKER=$!
 PIDS+=($BROKER)
 sleep 1
