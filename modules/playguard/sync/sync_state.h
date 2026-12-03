@@ -76,6 +76,8 @@ typedef struct {
     const SysInfo     *sys;             // NULL: unknown
     const char        *nickname;        // System Settings' console nickname (its name when sync.conf names none); NULL unknown
     const char        *app_version;     // NULL or "": unknown
+    uint64_t           app_launched;    // when PlayGuard last opened, POSIX seconds; 0 unknown (the agent only)
+    uint64_t           app_closed;      // when it last closed; 0 unknown; below app_launched: open since
     const char        *agent_version;   // NULL or "": no agent
     const char        *agent_build;     // NULL or "": unknown (the full build: version, dev suffix, commit)
     bool               read_only;

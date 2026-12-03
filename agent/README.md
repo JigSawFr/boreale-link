@@ -149,7 +149,8 @@ folder, `nand/<system>/sync/` (`sysmmc`, `emummc` or `unknown`, as PlayGuard
 names it), it reads `nro_state.txt`, `names.txt` and `icons.txt` and writes
 `agent_icons.txt` (the icons it published itself),
 `agent_state.txt` (what it changed: extra time, console lock, a relock
-pending), `agent_events.log` (the orders it carried out, imported into
+pending), `app_seen.txt` (when PlayGuard last opened and closed, published as `console.app_launched` and
+`console.app_closed` in the state document; `schema` 1), `agent_events.log` (the orders it carried out, imported into
 PlayGuard's history) and `agent_watchdog.log` (where its loop stopped, when
 it stopped; PlayGuard's report shows the last lines); a report asked for from
 Home Assistant goes to
@@ -182,6 +183,10 @@ is built with the kit **beside** it (`../../boreale-kit` from this folder).
 - **From this repository**, as the CI and a release do: check boreale-kit out at the
   commit `KIT_REF` names, next to this repository, then `make` here and
   `AGENT_VERSION=1.2.0 ./dist.sh`.
+
+- **On a desktop** (`agent/host/`): the same `main.c` against a made-up console,
+  to test what the agent publishes with a real broker. See
+  [`host/README.md`](host/README.md).
 
 ## Release
 

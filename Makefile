@@ -27,8 +27,9 @@ week_SRC    := source/bl_kv.c modules/playguard/sync/sync_week.c tests/week/test
 apply_SRC   := modules/playguard/sync/sync_apply.c modules/playguard/sync/sync_conf.c source/bl_kv.c source/bl_link_conf.c source/bl_jread.c tests/apply/test.c
 orders_SRC  := modules/playguard/sync/sync_apply.c modules/playguard/sync/sync_conf.c source/bl_kv.c source/bl_link_conf.c source/bl_jread.c tests/orders/test.c
 engine_SRC  := source/bl_trace.c source/bl_net.c source/mqtt_packet.c source/mqtt_client.c source/bl_session.c source/bl_kv.c source/bl_link_conf.c source/bl_json.c source/bl_jread.c modules/playguard/sync/sync_conf.c modules/playguard/sync/sync_apply.c modules/playguard/sync/sync_records.c modules/playguard/sync/sync_engine.c tests/engine/test.c
+seen_SRC    := source/bl_kv.c modules/playguard/sync/sync_seen.c tests/seen/test.c
 agent_SRC    := agent/source/agent_core.c agent/source/agent_relay.c source/bl_relay.c source/bl_app.c source/bl_kv.c source/bl_log.c source/bl_trace.c modules/playguard/sync/sync_conf.c modules/playguard/sync/sync_records.c tests/agent/test.c
-TESTS       := agent codec session link_conf app notices cache prefs updates relay latest http ntp agent_conf log rules breaks apply week orders engine
+TESTS       := agent codec session link_conf app notices cache prefs updates relay latest http ntp agent_conf log rules breaks apply week seen orders engine
 
 .PHONY: test clean
 test: $(addprefix $(OUT)/,$(TESTS))
