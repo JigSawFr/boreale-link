@@ -86,3 +86,33 @@ jobs:
             boreale-link/agent/out/boreale-link.json
             boreale-link/agent/out/SHA256SUMS.txt
           if-no-files-found: error
+
+  # The agent's own main.c on a desktop (agent/host/): a made-up console, a real
+  # Mosquitto, and what the agent publishes checked on the broker. Home
+  # Assistant's integration (boreale-ha) builds the same program for its tests.
+  # It compiles boreale-kit's headers and pure code, fetched as above.
+  host-agent:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: boreale-link
+      - name: The kit the agent is built with
+        id: kit
+        run: echo "ref=$(tr -d '[:space:]' < boreale-link/agent/KIT_REF)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: JigSawFr/boreale-kit
+          ref: ${{ steps.kit.outputs.ref }}
+          path: boreale-kit
+          submodules: false
+      - name: Mosquitto
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mosquitto mosquitto-clients
+          sudo systemctl stop mosquitto || true
+      - name: Build the host agent
+        run: make -C boreale-link/agent/host
+      - name: Smoke test against a broker
+        run: boreale-link/agent/host/smoke.sh
