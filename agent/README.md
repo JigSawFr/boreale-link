@@ -170,6 +170,10 @@ is built with the kit **beside** it (`../../boreale-kit` from this folder).
   commit `KIT_REF` names, next to this repository, then `make` here and
   `AGENT_VERSION=1.2.0 ./dist.sh`.
 
+- **On a desktop** (`agent/host/`): the same `main.c` against a made-up console,
+  to test what the agent publishes with a real broker. See
+  [`host/README.md`](host/README.md).
+
 ## Release
 
 A release of this library (a `vX.Y.Z` tag) carries the agent
