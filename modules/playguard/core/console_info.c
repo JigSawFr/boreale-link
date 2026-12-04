@@ -36,6 +36,11 @@ static void nickname_of(char out[0x80])
 // answer late around a sleep): the stage under way is kept where another
 // thread can see it (the agent's watchdog names it while it hangs), and a
 // call longer than the threshold is reported once it returns.
+// The time the console slept through (kept by the agent's watchdog) is taken
+// from a read's duration: the monotonic clock keeps running in sleep, and a
+// call that blocks around it "took" the night.
+static const BlAwake *g_awake;
+static volatile u64 g_stage_slept;
 static console_slow_fn g_slow;
 static uint32_t g_slow_ms = 1000;
 static const char *volatile g_stage;
@@ -47,17 +52,30 @@ void console_info_watch(console_slow_fn fn, uint32_t slow_ms)
     g_slow_ms = slow_ms;
 }
 
+void console_info_awake(const BlAwake *awake)
+{
+    g_awake = awake;
+}
+
+// Milliseconds since `tick` awake: what was slept through since is out.
+static u64 awake_ms_since(u64 tick, u64 slept_at_start)
+{
+    const u64 ms = armTicksToNs(armGetSystemTick() - tick) / 1000000ULL;
+    return g_awake ? bl_awake_span(g_awake, 0, ms, slept_at_start) : ms;
+}
+
 const char *console_read_stage(uint64_t *since_ms)
 {
     const char *what = g_stage;
-    const u64 tick = g_stage_tick;
+    const u64 tick = g_stage_tick, slept = g_stage_slept;
     if (!what) return NULL;
-    if (since_ms) *since_ms = armTicksToNs(armGetSystemTick() - tick) / 1000000ULL;
+    if (since_ms) *since_ms = awake_ms_since(tick, slept);
     return what;
 }
 
 static void stage_begin(const char *what)
 {
+    g_stage_slept = g_awake ? bl_awake_total(g_awake) : 0;
     g_stage_tick = armGetSystemTick();
     g_stage = what;
 }
@@ -65,9 +83,11 @@ static void stage_begin(const char *what)
 static void stage_end(void)
 {
     const char *what = g_stage;
-    const u64 ms = armTicksToNs(armGetSystemTick() - g_stage_tick) / 1000000ULL;
+    const u64 raw = armTicksToNs(armGetSystemTick() - g_stage_tick) / 1000000ULL;
+    const u64 ms = awake_ms_since(g_stage_tick, g_stage_slept);
     g_stage = NULL;
-    BL_TRACE(ms >= 250 ? BL_LOG_DEBUG : BL_LOG_VERBOSE, "read", "%s: %u ms", what ? what : "?", (unsigned)ms);
+    if (raw > ms) BL_TRACE(BL_LOG_DEBUG, "read", "%s: %u ms, %u ms of it asleep (not counted)", what ? what : "?", (unsigned)ms, (unsigned)(raw - ms));
+    else BL_TRACE(ms >= 250 ? BL_LOG_DEBUG : BL_LOG_VERBOSE, "read", "%s: %u ms", what ? what : "?", (unsigned)ms);
     if (what && g_slow && ms >= g_slow_ms) g_slow(what, (uint32_t)ms);
 }
 

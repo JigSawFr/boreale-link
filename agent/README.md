@@ -152,7 +152,7 @@ names it), it reads `nro_state.txt`, `names.txt` and `icons.txt` and writes
 pending), `app_seen.txt` (when PlayGuard last opened and closed, published as `console.app_launched` and
 `console.app_closed` in the state document; `schema` 1), `agent_events.log` (the orders it carried out, imported into
 PlayGuard's history) and `agent_watchdog.log` (where its loop stopped, when
-it stopped; PlayGuard's report shows the last lines); a report asked for from
+it stopped; PlayGuard's report shows the last lines; the time the console slept is not counted in a read's duration); a report asked for from
 Home Assistant goes to
 `logs/reports/` with PlayGuard's. In `sd:/config/boreale/` it reads `agent.conf` (its checks, the journal's level and rotation) and writes `latest.conf` and `agent.log`, its journal (the library's README, « The agent's journal »). At boot it waits up to 10 s for the SD card,
 then tries again every 30 s.

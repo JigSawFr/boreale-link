@@ -96,7 +96,10 @@ static bool handle(s32 index)
     const HipcParsedRequest r = hipcParseRequest(base);
     if (r.meta.type == CmifCommandType_Close) return false;
     if (r.meta.type != CmifCommandType_Request) {
-        ALOG(BL_LOG_WARN, "ipc", "message of type %u is not a request: refused", (unsigned)r.meta.type);
+        // A control message (type 5 or 7: libnx cloning or converting a session on
+        // the app's side) is not ours to answer; a warning is for the others.
+        const bool control = r.meta.type == CmifCommandType_Control || r.meta.type == CmifCommandType_ControlWithContext;
+        ALOG(control ? BL_LOG_DEBUG : BL_LOG_WARN, "ipc", "message of type %u is not a request: refused", (unsigned)r.meta.type);
         reply(base, AGENT_RC_UNKNOWN_CMD, NULL, 0);
         return true;
     }

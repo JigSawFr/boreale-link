@@ -35,6 +35,7 @@
 #include "agent_core.h"
 #include "agent_relay.h"
 #include "bl_agent_conf.h"
+#include "bl_awake.h"
 #include "bl_log.h"
 #include "bl_app.h"
 #include "bl_cache.h"
@@ -1439,6 +1440,11 @@ static void engine_stop(void)
 // in a service, nothing can free it from outside, and the log says which.
 #define WATCHDOG_MS 60000ULL
 static Thread g_watchdog;
+// The sleeps the watchdog sees as late rounds: out of a read's duration (the
+// console's clock runs in sleep, and a call blocked around it took the night).
+#define WATCHDOG_ROUND_MS 5000u
+#define WATCHDOG_ASLEEP_MS 10000u
+static BlAwake g_awake;
 
 // The watchdog's lines, kept on the SD card too: a console restarted to free
 // the link loses the log above (PlayGuard's report shows both). Started again
@@ -1458,12 +1464,20 @@ static void watchdog_keep(const char *line)
 static void watchdog(void *arg)
 {
     (void)arg;
-    uint64_t told = 0, prev = 0;
+    uint64_t told = 0, prev = 0, seen_turn = 0, slept_at_turn = 0;
     const char *read_told = NULL;
     for (;;) {
-        svcSleepThread(5000000000ULL);
+        svcSleepThread(WATCHDOG_ROUND_MS * 1000000ULL);
         const uint64_t turn = g_turn_ms, now = bl_now_ms();
-        ALOG(BL_LOG_VERBOSE, "watch", "loop last turned %u ms ago, in %s", (unsigned)(turn && now > turn ? now - turn : 0), g_phase);
+        const uint64_t slept = bl_awake_tick(&g_awake, now, WATCHDOG_ROUND_MS, WATCHDOG_ASLEEP_MS);
+        if (slept) ALOG(BL_LOG_INFO, "watch", "the console slept for %llu s: not counted in the reads nor in the loop's delay", (unsigned long long)(slept / 1000));
+        // The ledger as of the turn seen: the loop's delay is what it is awake.
+        if (turn != seen_turn) {
+            seen_turn = turn;
+            slept_at_turn = bl_awake_total(&g_awake);
+        }
+        const uint64_t late = turn && now > turn ? bl_awake_span(&g_awake, turn, now, slept_at_turn) : 0;
+        ALOG(BL_LOG_VERBOSE, "watch", "loop last turned %u ms ago, in %s", (unsigned)late, g_phase);
         // A round long after the last one (the console slept, and the tick
         // may have run on): the loop has not had its chance to turn yet.
         const bool awake = prev && now - prev < 15000;
@@ -1487,9 +1501,9 @@ static void watchdog(void *arg)
             ALOG(BL_LOG_WARN, "watch", "%s", line);
             watchdog_keep(line);
         }
-        if (!awake || !turn || now < turn || now - turn < WATCHDOG_MS || told == turn) continue;
+        if (!awake || !turn || now < turn || late < WATCHDOG_MS || told == turn) continue;
         told = turn;
-        ALOG(BL_LOG_DEBUG, "watch", "loop late by %u ms, in %s (link socket %d)", (unsigned)(now - turn), g_phase,
+        ALOG(BL_LOG_DEBUG, "watch", "loop late by %u ms, in %s (link socket %d)", (unsigned)late, g_phase,
              g_conf.tls ? g_tls.tcp.fd : g_tcp.fd);
         const char *where = g_phase;
         bool freed = false;
@@ -1499,7 +1513,7 @@ static void watchdog(void *arg)
         }
         char line[AGENT_LOG_LINE];
         snprintf(line, sizeof(line), "the loop has not turned for %llu s, stopped in %s%s",
-                 (unsigned long long)((now - turn) / 1000), where, freed ? ": its socket shut down to free it" : "");
+                 (unsigned long long)(late / 1000), where, freed ? ": its socket shut down to free it" : "");
         ALOG(BL_LOG_ERROR, "watch", "%s", line);
         watchdog_keep(line);
     }
@@ -2434,6 +2448,8 @@ int main(int argc, char **argv)
     g_module_on = module_read();
     agent_ipc_start();
     wall_read(bl_now_ms());
+    bl_awake_init(&g_awake);
+    console_info_awake(&g_awake);
     readings_start();
     if (R_SUCCEEDED(threadCreate(&g_watchdog, watchdog, NULL, NULL, 0x2000, 0x2D, -2))) threadStart(&g_watchdog);
     // Below the loop's priority (0x2C): a check waiting on the network never delays a turn.
