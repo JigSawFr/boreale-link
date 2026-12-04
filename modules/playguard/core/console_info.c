@@ -153,6 +153,10 @@ static Thread g_omm_thread;
 static volatile int g_omm_state;
 static volatile int g_omm_answer = -1;      // 0 handheld, 1 docked, -1 no answer
 static volatile u64 g_omm_took_ms;
+static u64 g_omm_slept_start;               // the awake ledger when the call started
+// A blocked call this long that the watchdog did not see sleep is said (a
+// sleep in which the threads keep running, the call alone blocked).
+#define OMM_UNSEEN_SLEEP_MS 30000
 static int g_omm_last = -1;                 // the last answer that came
 static bool g_omm_abandoned;                // the pass stopped waiting for this call
 
@@ -181,6 +185,12 @@ static void omm_collect(void)
     if (g_omm_answer >= 0) g_omm_last = g_omm_answer;
     if (g_omm_abandoned) {
         BL_TRACE(BL_LOG_WARN, "read", "omm (operation mode) answered after %u ms (%d)", (unsigned)ms, g_omm_answer);
+        const u64 seen = g_awake ? bl_awake_total(g_awake) - g_omm_slept_start : 0;
+        const u64 unseen = g_awake ? bl_awake_unseen(g_awake, ms, g_omm_slept_start, OMM_UNSEEN_SLEEP_MS) : 0;
+        BL_TRACE(BL_LOG_DEBUG, "read", "omm blocked %u ms, of which %u ms seen as sleep by the watchdog, %u ms not (threshold %u ms)",
+                 (unsigned)ms, (unsigned)seen, (unsigned)unseen, (unsigned)OMM_UNSEEN_SLEEP_MS);
+        if (unseen) BL_TRACE(BL_LOG_INFO, "read", "the console slept for about %u s: the call to omm was blocked that long while the threads ran on",
+                             (unsigned)(unseen / 1000));
         if (g_slow && ms >= g_slow_ms) g_slow("omm (operation mode)", (uint32_t)ms);
     } else {
         BL_TRACE(ms >= 250 ? BL_LOG_DEBUG : BL_LOG_VERBOSE, "read", "omm (operation mode): %u ms, answer %d", (unsigned)ms, g_omm_answer);
@@ -197,6 +207,7 @@ static int omm_read(void)
         BL_TRACE(BL_LOG_DEBUG, "read", "omm (operation mode) still has not answered: last value %d kept", g_omm_last);
         return g_omm_last;
     }
+    g_omm_slept_start = g_awake ? bl_awake_total(g_awake) : 0;
     __atomic_store_n(&g_omm_state, 1, __ATOMIC_RELAXED);
     if (R_FAILED(threadCreate(&g_omm_thread, omm_worker, NULL, NULL, 0x2000, 0x30, -2)) || R_FAILED(threadStart(&g_omm_thread))) {
         BL_TRACE(BL_LOG_WARN, "read", "omm (operation mode): its thread did not start, the last value %d is kept", g_omm_last);

@@ -53,11 +53,43 @@ static void test_span_edges(void)
     CHECK(bl_awake_span(&a, 0, 4000, 100000) == 4000);   // a start total above the ledger: no sleep
 }
 
+static void test_last_gap(void)
+{
+    BlAwake a;
+    bl_awake_init(&a);
+    bl_awake_tick(&a, 1000, 5000, 10000);
+    bl_awake_tick(&a, 6000, 5000, 10000);
+    CHECK(bl_awake_last_gap(&a) == 0);                   // on time
+    CHECK(bl_awake_tick(&a, 14000, 5000, 10000) == 0);
+    CHECK(bl_awake_last_gap(&a) == 3000);                // late, below the threshold: not a sleep, but seen
+    CHECK(bl_awake_tick(&a, 19000, 5000, 10000) == 0);
+    CHECK(bl_awake_last_gap(&a) == 0);                   // the gap is the last round's
+    CHECK(bl_awake_tick(&a, 19000 + 424000, 5000, 10000) == 419000);
+    CHECK(bl_awake_last_gap(&a) == 419000);
+}
+
+static void test_unseen_sleep(void)
+{
+    BlAwake a;
+    bl_awake_init(&a);
+    // 2026-12-04 08:45: omm blocked 424 618 ms, the threads ran on, no late round.
+    CHECK(bl_awake_unseen(&a, 424618, 0, 30000) == 424618);
+    CHECK(bl_awake_unseen(&a, 20000, 0, 30000) == 0);             // under the threshold: not said
+    // A sleep the ticker saw is not said twice: only what it did not see.
+    bl_awake_tick(&a, 1000, 5000, 10000);
+    bl_awake_tick(&a, 1000 + 100000, 5000, 10000);                // 95 000 ms slept
+    CHECK(bl_awake_unseen(&a, 100000, 0, 30000) == 0);                  // 5 s left: under the threshold
+    CHECK(bl_awake_unseen(&a, 400000, 0, 30000) == 305000);
+    CHECK(bl_awake_unseen(&a, 100000, bl_awake_total(&a), 30000) == 100000);   // a call begun after the sleep
+}
+
 int main(void)
 {
     test_awake_rounds();
     test_sleep_is_the_surplus();
     test_span_without_the_sleep();
     test_span_edges();
+    test_last_gap();
+    test_unseen_sleep();
     CHECK_DONE("bl_awake");
 }

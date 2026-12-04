@@ -1470,6 +1470,11 @@ static void watchdog(void *arg)
         svcSleepThread(WATCHDOG_ROUND_MS * 1000000ULL);
         const uint64_t turn = g_turn_ms, now = bl_now_ms();
         const uint64_t slept = bl_awake_tick(&g_awake, now, WATCHDOG_ROUND_MS, WATCHDOG_ASLEEP_MS);
+        // The gap of every round that came late, whatever it led to: a sleep
+        // the ticker does not see (the threads ran on) leaves no gap at all.
+        const uint64_t gap = bl_awake_last_gap(&g_awake);
+        if (gap >= 1000) ALOG(BL_LOG_DEBUG, "watch", "round came %llu ms late (a sleep is over %u ms): %s",
+                              (unsigned long long)gap, (unsigned)WATCHDOG_ASLEEP_MS, slept ? "slept" : "not a sleep");
         if (slept) ALOG(BL_LOG_INFO, "watch", "the console slept for %llu s: not counted in the reads nor in the loop's delay", (unsigned long long)(slept / 1000));
         // The ledger as of the turn seen: the loop's delay is what it is awake.
         if (turn != seen_turn) {
