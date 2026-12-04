@@ -1464,14 +1464,20 @@ static void watchdog_keep(const char *line)
 static void watchdog(void *arg)
 {
     (void)arg;
-    uint64_t told = 0, prev = 0;
+    uint64_t told = 0, prev = 0, seen_turn = 0, slept_at_turn = 0;
     const char *read_told = NULL;
     for (;;) {
         svcSleepThread(WATCHDOG_ROUND_MS * 1000000ULL);
         const uint64_t turn = g_turn_ms, now = bl_now_ms();
         const uint64_t slept = bl_awake_tick(&g_awake, now, WATCHDOG_ROUND_MS, WATCHDOG_ASLEEP_MS);
-        if (slept) ALOG(BL_LOG_INFO, "watch", "the console slept for %llu s: not counted in the reads", (unsigned long long)(slept / 1000));
-        ALOG(BL_LOG_VERBOSE, "watch", "loop last turned %u ms ago, in %s", (unsigned)(turn && now > turn ? now - turn : 0), g_phase);
+        if (slept) ALOG(BL_LOG_INFO, "watch", "the console slept for %llu s: not counted in the reads nor in the loop's delay", (unsigned long long)(slept / 1000));
+        // The ledger as of the turn seen: the loop's delay is what it is awake.
+        if (turn != seen_turn) {
+            seen_turn = turn;
+            slept_at_turn = bl_awake_total(&g_awake);
+        }
+        const uint64_t late = turn && now > turn ? bl_awake_span(&g_awake, turn, now, slept_at_turn) : 0;
+        ALOG(BL_LOG_VERBOSE, "watch", "loop last turned %u ms ago, in %s", (unsigned)late, g_phase);
         // A round long after the last one (the console slept, and the tick
         // may have run on): the loop has not had its chance to turn yet.
         const bool awake = prev && now - prev < 15000;
@@ -1495,9 +1501,9 @@ static void watchdog(void *arg)
             ALOG(BL_LOG_WARN, "watch", "%s", line);
             watchdog_keep(line);
         }
-        if (!awake || !turn || now < turn || now - turn < WATCHDOG_MS || told == turn) continue;
+        if (!awake || !turn || now < turn || late < WATCHDOG_MS || told == turn) continue;
         told = turn;
-        ALOG(BL_LOG_DEBUG, "watch", "loop late by %u ms, in %s (link socket %d)", (unsigned)(now - turn), g_phase,
+        ALOG(BL_LOG_DEBUG, "watch", "loop late by %u ms, in %s (link socket %d)", (unsigned)late, g_phase,
              g_conf.tls ? g_tls.tcp.fd : g_tcp.fd);
         const char *where = g_phase;
         bool freed = false;
@@ -1507,7 +1513,7 @@ static void watchdog(void *arg)
         }
         char line[AGENT_LOG_LINE];
         snprintf(line, sizeof(line), "the loop has not turned for %llu s, stopped in %s%s",
-                 (unsigned long long)((now - turn) / 1000), where, freed ? ": its socket shut down to free it" : "");
+                 (unsigned long long)(late / 1000), where, freed ? ": its socket shut down to free it" : "");
         ALOG(BL_LOG_ERROR, "watch", "%s", line);
         watchdog_keep(line);
     }
