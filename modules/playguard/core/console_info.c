@@ -155,6 +155,17 @@ static volatile int g_omm_answer = -1;      // 0 handheld, 1 docked, -1 no answe
 static volatile u64 g_omm_took_ms;
 static int g_omm_last = -1;                 // the last answer that came
 static bool g_omm_abandoned;                // the pass stopped waiting for this call
+static u64 g_omm_slept_at;                  // the sleep ledger when the call began
+
+// True when the console slept during the omm call or woke a moment ago: a call
+// that answers late then is the wake, not a fault (the services come back one
+// after the other).
+static bool omm_around_sleep(void)
+{
+    if (!g_awake) return false;
+    const u64 now_ms = armTicksToNs(armGetSystemTick()) / 1000000ULL;
+    return bl_awake_total(g_awake) > g_omm_slept_at || bl_awake_recent(g_awake, now_ms, BL_AWAKE_GRACE_MS);
+}
 
 static void omm_worker(void *arg)
 {
@@ -180,7 +191,11 @@ static void omm_collect(void)
     const u64 ms = g_omm_took_ms;
     if (g_omm_answer >= 0) g_omm_last = g_omm_answer;
     if (g_omm_abandoned) {
-        BL_TRACE(BL_LOG_WARN, "read", "omm (operation mode) answered after %u ms (%d)", (unsigned)ms, g_omm_answer);
+        // Around a sleep this is the wake and the call is not at fault: Info, the
+        // time asleep is not a measure of the call. Awake, it stays a warning.
+        const bool slept = omm_around_sleep();
+        BL_TRACE(slept ? BL_LOG_INFO : BL_LOG_WARN, "read", "omm (operation mode) answered after %u ms (%d)%s", (unsigned)ms, g_omm_answer,
+                 slept ? ": the console slept in between" : "");
         if (g_slow && ms >= g_slow_ms) g_slow("omm (operation mode)", (uint32_t)ms);
     } else {
         BL_TRACE(ms >= 250 ? BL_LOG_DEBUG : BL_LOG_VERBOSE, "read", "omm (operation mode): %u ms, answer %d", (unsigned)ms, g_omm_answer);
@@ -198,6 +213,7 @@ static int omm_read(void)
         return g_omm_last;
     }
     __atomic_store_n(&g_omm_state, 1, __ATOMIC_RELAXED);
+    g_omm_slept_at = g_awake ? bl_awake_total(g_awake) : 0;
     if (R_FAILED(threadCreate(&g_omm_thread, omm_worker, NULL, NULL, 0x2000, 0x30, -2)) || R_FAILED(threadStart(&g_omm_thread))) {
         BL_TRACE(BL_LOG_WARN, "read", "omm (operation mode): its thread did not start, the last value %d is kept", g_omm_last);
         __atomic_store_n(&g_omm_state, 0, __ATOMIC_RELAXED);
@@ -211,7 +227,11 @@ static int omm_read(void)
         svcSleepThread(10000000ULL);
     }
     g_omm_abandoned = true;
-    BL_TRACE(BL_LOG_WARN, "read", "omm (operation mode) did not answer within %u ms: last value %d kept, the call goes on in the background",
+    // Info, Debug right after a wake: the call goes on in the background and
+    // the watchdog names a read stuck for long (a warning); a late answer is
+    // judged when it comes (omm_collect).
+    BL_TRACE(omm_around_sleep() ? BL_LOG_DEBUG : BL_LOG_INFO, "read",
+             "omm (operation mode) did not answer within %u ms: last value %d kept, the call goes on in the background",
              (unsigned)OMM_WAIT_MS, g_omm_last);
     return g_omm_last;
 }

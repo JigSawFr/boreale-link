@@ -53,11 +53,27 @@ static void test_span_edges(void)
     CHECK(bl_awake_span(&a, 0, 4000, 100000) == 4000);   // a start total above the ledger: no sleep
 }
 
+static void test_recent_wake(void)
+{
+    BlAwake a;
+    bl_awake_init(&a);
+    bl_awake_tick(&a, 1000, 5000, 10000);
+    CHECK(!bl_awake_recent(&a, 2000, BL_AWAKE_GRACE_MS));         // never slept
+    bl_awake_tick(&a, 6000, 5000, 10000);
+    CHECK(!bl_awake_recent(&a, 6000, BL_AWAKE_GRACE_MS));
+    CHECK(bl_awake_tick(&a, 6000 + 1588000, 5000, 10000) != 0);   // the console slept 26 min
+    CHECK(bl_awake_recent(&a, 6000 + 1588000, BL_AWAKE_GRACE_MS));
+    CHECK(bl_awake_recent(&a, 6000 + 1588000 + 119999, BL_AWAKE_GRACE_MS));
+    CHECK(!bl_awake_recent(&a, 6000 + 1588000 + 120000, BL_AWAKE_GRACE_MS));   // past the grace
+    CHECK(!bl_awake_recent(&a, 1000, BL_AWAKE_GRACE_MS));         // clock set back: not recent
+}
+
 int main(void)
 {
     test_awake_rounds();
     test_sleep_is_the_surplus();
     test_span_without_the_sleep();
     test_span_edges();
+    test_recent_wake();
     CHECK_DONE("bl_awake");
 }
