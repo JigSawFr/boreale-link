@@ -23,7 +23,7 @@ REAL := $(LINK)/agent/source/agent_core.c $(LINK)/agent/source/agent_relay.c \
         $(KIT)/core/calendar.c $(KIT)/core/write_guard.c $(KIT)/core/nacp.c \
         $(wildcard $(PG)/sync/*.c) $(PG)/util/playlog.c \
         $(addprefix $(LINK)/source/,bl_json.c mqtt_packet.c mqtt_client.c bl_kv.c bl_link_conf.c bl_net.c bl_tls.c bl_session.c \
-          bl_jread.c bl_app.c bl_notices.c bl_relay.c bl_latest.c bl_http.c bl_ntp.c bl_agent_conf.c bl_log.c bl_trace.c bl_cache.c)
+          bl_jread.c bl_app.c bl_notices.c bl_relay.c bl_latest.c bl_http.c bl_ntp.c bl_agent_conf.c bl_log.c bl_trace.c bl_cache.c bl_awake.c)
 SRC  := $(REAL) $(LINK)/agent/source/main.c $(TOPDIR)/fake_console.c $(TOPDIR)/host_ipc.c $(TOPDIR)/host_main.c
 OBJ  := $(patsubst %.c,$(OUT)/%.o,$(subst /,_,$(subst $(LINK)/,,$(subst $(KIT)/,kit_,$(SRC)))))
 

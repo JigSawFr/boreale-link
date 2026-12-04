@@ -214,6 +214,7 @@ void console_live_read(ConsoleLive *out)
 
 void console_live_read_dynamic(ConsoleLive *out) { console_live_read(out); }
 void console_info_watch(console_slow_fn fn, uint32_t slow_ms) { (void)fn; (void)slow_ms; }
+void console_info_awake(const BlAwake *awake) { (void)awake; }
 const char *console_read_stage(uint64_t *since_ms)
 {
     if (since_ms) *since_ms = 0;

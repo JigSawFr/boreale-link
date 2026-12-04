@@ -1,0 +1,42 @@
+// bl_awake — time slept through, so a wait is measured on awake time only.
+// The console's monotonic clock keeps running while it sleeps, and the threads
+// stop: a call to a service that blocks around a sleep then "took" the whole
+// night. A ticker thread that runs on a short period (the agent's watchdog,
+// every 5 s) sees the sleep as a round that came far later than it should:
+// bl_awake_tick() adds that surplus to a ledger, and a reader of that ledger
+// takes what was slept from any span it measures. Plain C, no allocation;
+// one writer (the ticker), any number of readers.
+// Copyright (C) 2026 JigSawFr.  GPLv3-or-later (see LICENSE).
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    volatile uint64_t slept_ms;   // all the time slept through since start
+    uint64_t prev_ms;             // the ticker's last round (0: none yet)
+} BlAwake;
+
+void bl_awake_init(BlAwake *a);
+
+// A round of the ticker at `now_ms`, one expected every `period_ms`. A round
+// later than period_ms + gap_ms after the last one is a sleep: the surplus
+// (the delay beyond the period) is added to the ledger. Returns the time
+// slept through in this round (0 when awake), for a log line.
+uint64_t bl_awake_tick(BlAwake *a, uint64_t now_ms, uint32_t period_ms, uint32_t gap_ms);
+
+// The ledger now, to keep at the start of a span.
+uint64_t bl_awake_total(const BlAwake *a);
+
+// The length of the span from `start_ms` to `now_ms` without what was slept
+// through in it: `total_at_start` is bl_awake_total() read at the start. Never
+// negative, and never more than the span itself.
+uint64_t bl_awake_span(const BlAwake *a, uint64_t start_ms, uint64_t now_ms, uint64_t total_at_start);
+
+#ifdef __cplusplus
+}
+#endif

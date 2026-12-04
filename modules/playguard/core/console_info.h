@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "bl_awake.h"
 #include "core/sysinfo.h"
 
 #ifdef __cplusplus
@@ -59,6 +60,10 @@ void console_live_read_dynamic(ConsoleLive *out);
 // told when the call returns; set by the agent for its log. libnx readers only.
 typedef void (*console_slow_fn)(const char *what, uint32_t ms);
 void console_info_watch(console_slow_fn fn, uint32_t slow_ms);
+// The ledger of the time slept through: a read's duration, what it reports
+// and what the watchdog sees, leaves it out. NULL: the raw clock. libnx
+// readers only.
+void console_info_awake(const BlAwake *awake);
 // The read under way and for how long (NULL when none): for a watchdog on
 // another thread, to name the service a call is stuck in. libnx readers only.
 const char *console_read_stage(uint64_t *since_ms);
