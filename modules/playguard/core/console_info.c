@@ -153,12 +153,22 @@ static Thread g_omm_thread;
 static volatile int g_omm_state;
 static volatile int g_omm_answer = -1;      // 0 handheld, 1 docked, -1 no answer
 static volatile u64 g_omm_took_ms;
-static u64 g_omm_slept_start;               // the awake ledger when the call started
 // A blocked call this long that the watchdog did not see sleep is said (a
 // sleep in which the threads keep running, the call alone blocked).
 #define OMM_UNSEEN_SLEEP_MS 30000
 static int g_omm_last = -1;                 // the last answer that came
 static bool g_omm_abandoned;                // the pass stopped waiting for this call
+static u64 g_omm_slept_at;                  // the sleep ledger when the call began
+
+// True when the console slept during the omm call or woke a moment ago: a call
+// that answers late then is the wake, not a fault (the services come back one
+// after the other).
+static bool omm_around_sleep(void)
+{
+    if (!g_awake) return false;
+    const u64 now_ms = armTicksToNs(armGetSystemTick()) / 1000000ULL;
+    return bl_awake_total(g_awake) > g_omm_slept_at || bl_awake_recent(g_awake, now_ms, BL_AWAKE_GRACE_MS);
+}
 
 static void omm_worker(void *arg)
 {
@@ -184,9 +194,13 @@ static void omm_collect(void)
     const u64 ms = g_omm_took_ms;
     if (g_omm_answer >= 0) g_omm_last = g_omm_answer;
     if (g_omm_abandoned) {
-        BL_TRACE(BL_LOG_WARN, "read", "omm (operation mode) answered after %u ms (%d)", (unsigned)ms, g_omm_answer);
-        const u64 seen = g_awake ? bl_awake_total(g_awake) - g_omm_slept_start : 0;
-        const u64 unseen = g_awake ? bl_awake_unseen(g_awake, ms, g_omm_slept_start, OMM_UNSEEN_SLEEP_MS) : 0;
+        // Around a sleep this is the wake and the call is not at fault: Info, the
+        // time asleep is not a measure of the call. Awake, it stays a warning.
+        const u64 unseen = g_awake ? bl_awake_unseen(g_awake, ms, g_omm_slept_at, OMM_UNSEEN_SLEEP_MS) : 0;
+        const bool slept = omm_around_sleep() || unseen;
+        BL_TRACE(slept ? BL_LOG_INFO : BL_LOG_WARN, "read", "omm (operation mode) answered after %u ms (%d)%s", (unsigned)ms, g_omm_answer,
+                 slept ? ": the console slept in between" : "");
+        const u64 seen = g_awake ? bl_awake_total(g_awake) - g_omm_slept_at : 0;
         BL_TRACE(BL_LOG_DEBUG, "read", "omm blocked %u ms, of which %u ms seen as sleep by the watchdog, %u ms not (threshold %u ms)",
                  (unsigned)ms, (unsigned)seen, (unsigned)unseen, (unsigned)OMM_UNSEEN_SLEEP_MS);
         if (unseen) BL_TRACE(BL_LOG_INFO, "read", "the console slept for about %u s: the call to omm was blocked that long while the threads ran on",
@@ -207,8 +221,8 @@ static int omm_read(void)
         BL_TRACE(BL_LOG_DEBUG, "read", "omm (operation mode) still has not answered: last value %d kept", g_omm_last);
         return g_omm_last;
     }
-    g_omm_slept_start = g_awake ? bl_awake_total(g_awake) : 0;
     __atomic_store_n(&g_omm_state, 1, __ATOMIC_RELAXED);
+    g_omm_slept_at = g_awake ? bl_awake_total(g_awake) : 0;
     if (R_FAILED(threadCreate(&g_omm_thread, omm_worker, NULL, NULL, 0x2000, 0x30, -2)) || R_FAILED(threadStart(&g_omm_thread))) {
         BL_TRACE(BL_LOG_WARN, "read", "omm (operation mode): its thread did not start, the last value %d is kept", g_omm_last);
         __atomic_store_n(&g_omm_state, 0, __ATOMIC_RELAXED);
@@ -222,7 +236,11 @@ static int omm_read(void)
         svcSleepThread(10000000ULL);
     }
     g_omm_abandoned = true;
-    BL_TRACE(BL_LOG_WARN, "read", "omm (operation mode) did not answer within %u ms: last value %d kept, the call goes on in the background",
+    // Info, Debug right after a wake: the call goes on in the background and
+    // the watchdog names a read stuck for long (a warning); a late answer is
+    // judged when it comes (omm_collect).
+    BL_TRACE(omm_around_sleep() ? BL_LOG_DEBUG : BL_LOG_INFO, "read",
+             "omm (operation mode) did not answer within %u ms: last value %d kept, the call goes on in the background",
              (unsigned)OMM_WAIT_MS, g_omm_last);
     return g_omm_last;
 }

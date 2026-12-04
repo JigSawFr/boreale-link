@@ -20,7 +20,13 @@ typedef struct {
     volatile uint64_t slept_ms;   // all the time slept through since start
     uint64_t prev_ms;             // the ticker's last round (0: none yet)
     uint64_t gap_ms;              // the delay of the last round beyond its period (0: on time)
+    volatile uint64_t woke_ms;    // the round that saw the last sleep end (0: none yet)
 } BlAwake;
+
+// How long after a wake what the network and the services do is expected
+// (the link, DNS and the services come back one after the other): a failure
+// in this window is told in Info or Debug, not as a warning.
+#define BL_AWAKE_GRACE_MS 120000u
 
 void bl_awake_init(BlAwake *a);
 
@@ -42,6 +48,9 @@ uint64_t bl_awake_last_gap(const BlAwake *a);
 // ledger sees nothing. Returns the time blocked that the ledger did not see,
 // when it is at least `min_ms`, else 0.
 uint64_t bl_awake_unseen(const BlAwake *a, uint64_t blocked_ms, uint64_t total_at_start, uint32_t min_ms);
+// True when a sleep ended less than `grace_ms` before `now_ms` (seen by the
+// ticker, so up to one round late).
+bool bl_awake_recent(const BlAwake *a, uint64_t now_ms, uint32_t grace_ms);
 
 // The ledger now, to keep at the start of a span.
 uint64_t bl_awake_total(const BlAwake *a);

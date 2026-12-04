@@ -1167,12 +1167,28 @@ static uint64_t host_now_posix(void *ctx)
     return now;
 }
 
+// The sleeps the watchdog sees (see below), and the wake that follows: the
+// network and the services come back one after the other, so what fails in
+// the BL_AWAKE_GRACE_MS after a wake is told in Info, not as a warning.
+static BlAwake g_awake;
+
+static bool just_woke(void)
+{
+    return bl_awake_recent(&g_awake, bl_now_ms(), BL_AWAKE_GRACE_MS);
+}
+
+static BlLogLevel warn_unless_woke(void)
+{
+    return just_woke() ? BL_LOG_INFO : BL_LOG_WARN;
+}
+
 static void host_log(void *ctx, const char *line)
 {
     (void)ctx;
-    // The engine's and the session's words: a state told is Info, a refusal or a loss is a Warn.
+    // The engine's and the session's words: a state told is Info, a refusal or a loss is a Warn
+    // (Info in the minutes after a wake: the network is not back yet, the session tries again).
     const bool told = strstr(line, "online (") || strstr(line, "cleared");
-    ALOG(told ? BL_LOG_INFO : BL_LOG_WARN, "link", "%s", line);
+    ALOG(told ? BL_LOG_INFO : warn_unless_woke(), "link", "%s", line);
 }
 
 // ---- the console's readings, off the loop ----
@@ -1200,7 +1216,9 @@ static void readings_slow(const char *what, uint32_t ms)
 {
     char took[16];
     snprintf(took, sizeof(took), "%lu", (unsigned long)ms);
-    ALOG(BL_LOG_WARN, "read", "a read of %s took %s ms", what, took);
+    // Right after a wake the services answer late: Info. The watchdog's file keeps
+    // the very long ones either way, and a read still stuck is named by the watchdog.
+    ALOG(warn_unless_woke(), "read", "a read of %s took %s ms%s", what, took, just_woke() ? " (just after the console woke)" : "");
     if (ms >= 10000) {
         char line[AGENT_LOG_LINE];
         snprintf(line, sizeof(line), "a read of %s took %lu ms", what, (unsigned long)ms);
@@ -1444,7 +1462,6 @@ static Thread g_watchdog;
 // console's clock runs in sleep, and a call blocked around it took the night).
 #define WATCHDOG_ROUND_MS 5000u
 #define WATCHDOG_ASLEEP_MS 10000u
-static BlAwake g_awake;
 
 // The watchdog's lines, kept on the SD card too: a console restarted to free
 // the link loses the log above (PlayGuard's report shows both). Started again
@@ -1542,6 +1559,17 @@ static void watchdog(void *arg)
 
 static Thread g_checks;
 
+// A check that fails on its first try, or in the minutes after a wake, is the
+// network not being back yet: its lines are Debug and Info and the thread says
+// once that it will try again. From the second failure in a row, outside a wake,
+// they are warnings: a problem that stays. Set by the thread before each check.
+static volatile bool g_check_quiet;
+
+static BlLogLevel check_warn(BlLogLevel quiet)
+{
+    return g_check_quiet ? quiet : BL_LOG_WARN;
+}
+
 // POSIX seconds from the wall clock the loop reads once a turn; 0 unknown.
 static int64_t checks_now(void)
 {
@@ -1566,7 +1594,7 @@ static bool latest_release(BlTls *tls, const char *repo, char *version, size_t c
          r.error[0] ? ", " : "", r.error);
     if (!got || r.status < 300 || r.status > 399 || !bl_tag_of_url(r.location, tag, sizeof(tag)) ||
         !bl_version_of_tag(tag, version, cap)) {
-        ALOG(BL_LOG_WARN, "check", "%.64s: no release (%.64s, status %d)", repo, r.error[0] ? r.error : "no redirect to a release", (int)r.status);
+        ALOG(check_warn(BL_LOG_DEBUG), "check", "%.64s: no release (%.64s, status %d)", repo, r.error[0] ? r.error : "no redirect to a release", (int)r.status);
         return false;
     }
     ALOG(BL_LOG_DEBUG, "check", "%.64s: %.32s", repo, version);
@@ -1592,7 +1620,7 @@ static bool latest_firmware(BlTls *tls, char *version, size_t cap)
     ALOG(BL_LOG_DEBUG, "check", "GET switchbrew.org System_Versions: status %d, %u B, %u ms%s%.60s", (int)r.status,
          (unsigned)r.body_bytes, (unsigned)(bl_now_ms() - t0), r.error[0] ? ", " : "", r.error);
     if (!got || r.status != 200) {
-        ALOG(BL_LOG_WARN, "check", "firmware: switchbrew (%.64s, status %d)", r.error[0] ? r.error : "not 200", (int)r.status);
+        ALOG(check_warn(BL_LOG_DEBUG), "check", "firmware: switchbrew (%.64s, status %d)", r.error[0] ? r.error : "not 200", (int)r.status);
         return false;
     }
     const char *best = bl_firmware_scan_end(&scan);
@@ -1642,7 +1670,7 @@ static bool checks_versions(BlTls *tls, int64_t now)
         any = true;
     }
     if (!any) {
-        ALOG(BL_LOG_WARN, "check", "versions: nothing read (%u ms)", (unsigned)(bl_now_ms() - t0));
+        ALOG(check_warn(BL_LOG_INFO), "check", "versions: nothing read (%u ms)%s", (unsigned)(bl_now_ms() - t0), g_check_quiet ? ", the network is not back yet?" : "");
         return false;
     }
     ALOG(BL_LOG_DEBUG, "check", "versions: done in %u ms (sys-patch %.16s, boreale-ha %.16s, firmware %.16s)", (unsigned)(bl_now_ms() - t0),
@@ -1664,7 +1692,7 @@ static bool checks_clock(const BlAgentConf *conf, int64_t now)
     char err[96];
     const uint64_t t0 = bl_now_ms();
     if (!bl_ntp_sample(conf->ntp_server, 2500, 2, &server, &received, err, sizeof(err))) {
-        ALOG(BL_LOG_WARN, "clock", "check: %.90s (%u ms)", err, (unsigned)(bl_now_ms() - t0));
+        ALOG(check_warn(BL_LOG_INFO), "clock", "check: %.90s (%u ms)", err, (unsigned)(bl_now_ms() - t0));
         return false;
     }
     TimeSnapshot clocks;
@@ -1677,10 +1705,10 @@ static bool checks_clock(const BlAgentConf *conf, int64_t now)
          (unsigned)clocks.user_rc, (unsigned)R_MODULE(clocks.user_rc), (unsigned)R_DESCRIPTION(clocks.user_rc), (unsigned)clocks.local_rc,
          clocks.accuracy, (unsigned)clocks.accuracy_rc, clocks.automatic, (unsigned)clocks.automatic_rc);
     if (!net_ok)
-        ALOG(BL_LOG_WARN, "clock", "check: the network clock cannot be read (0x%x, module %u, desc %u)%s", (unsigned)clocks.network_rc,
+        ALOG(check_warn(BL_LOG_INFO), "clock", "check: the network clock cannot be read (0x%x, module %u, desc %u)%s", (unsigned)clocks.network_rc,
              (unsigned)R_MODULE(clocks.network_rc), (unsigned)R_DESCRIPTION(clocks.network_rc), user_ok ? ": the user clock is published alone" : "");
     if (!user_ok)
-        ALOG(BL_LOG_WARN, "clock", "check: the user clock cannot be read (0x%x, module %u, desc %u)", (unsigned)clocks.user_rc,
+        ALOG(check_warn(BL_LOG_INFO), "clock", "check: the user clock cannot be read (0x%x, module %u, desc %u)", (unsigned)clocks.user_rc,
              (unsigned)R_MODULE(clocks.user_rc), (unsigned)R_DESCRIPTION(clocks.user_rc));
     BlLatest l;
     mutexLock(&g_lock);
@@ -1760,6 +1788,7 @@ static void checks_thread(void *arg)
         mutexUnlock(&g_lock);
         const uint64_t tick = bl_now_ms();
         if (conf.check_versions && bl_latest_versions_due(&cur, now) && tick >= versions_retry) {
+            g_check_quiet = versions_fails == 0 || just_woke();
             if (checks_versions(&tls, now)) {
                 versions_fails = 0;
             } else {
@@ -1768,6 +1797,7 @@ static void checks_thread(void *arg)
             }
         }
         if (conf.check_clock && bl_latest_clock_due(&cur, now) && tick >= clock_retry) {
+            g_check_quiet = clock_fails == 0 || just_woke();
             if (checks_clock(&conf, now)) {
                 clock_fails = 0;
             } else {
