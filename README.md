@@ -6,11 +6,11 @@
 
 **MQTT · TLS · homebrew · library**
 
-[![CI](https://github.com/JigSawFr/boreale-link/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/JigSawFr/boreale-link/actions/workflows/ci.yaml?query=branch%3Amain)
-[![latest release](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FJigSawFr%2Fboreale-link%2Fmain%2F.release-please-manifest.json&query=%24%5B%27.%27%5D&prefix=v&label=release&color=blue)](https://github.com/JigSawFr/boreale-link/releases/latest)
+[![CI](https://github.com/boreale-labs/boreale-link/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/boreale-labs/boreale-link/actions/workflows/ci.yaml?query=branch%3Amain)
+[![latest release](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fboreale-labs%2Fboreale-link%2Fmain%2F.release-please-manifest.json&query=%24%5B%27.%27%5D&prefix=v&label=release&color=blue)](https://github.com/boreale-labs/boreale-link/releases/latest)
 [![license: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
-[**Releases**](https://github.com/JigSawFr/boreale-link/releases) ·
+[**Releases**](https://github.com/boreale-labs/boreale-link/releases) ·
 [**Documentation**](docs/reference.md) ·
 [**Using&nbsp;it**](#-use-it-in-your-homebrew) ·
 [**Changelog**](CHANGELOG.md)
@@ -27,7 +27,7 @@ a sysmodule with a static heap.
 
 It knows nothing of any homebrew in particular: what goes over the link (the
 documents, the orders, the Home Assistant discovery) belongs to the homebrew
-that uses it. [PlayGuard](https://github.com/JigSawFr/PlayGuard) is the first
+that uses it. [PlayGuard](https://github.com/boreale-labs/PlayGuard) is the first
 of them; this code comes from its `source/link/`.
 
 ## ✨ Features
@@ -78,7 +78,7 @@ make test   # the host tests, with the address and undefined-behaviour sanitizer
 
 ## 🧭 How it's made
 
-[![Human-led, AI-assisted](https://raw.githubusercontent.com/JigSawFr/boreale/main/branding/badge-ai.svg)](https://boreale.dev/how/?utm_source=github&utm_medium=readme)
+[![Human-led, AI-assisted](https://raw.githubusercontent.com/boreale-labs/boreale/main/branding/badge-ai.svg)](https://boreale.dev/how/?utm_source=github&utm_medium=readme)
 
 boreale-link is built by [JigSawFr](https://github.com/JigSawFr), a full-stack
 engineer who has shipped production software for years, with AI coding

@@ -1,7 +1,7 @@
 # boreale-link — the remote link in the background
 
 An optional Atmosphère sysmodule that keeps PlayGuard's remote link (MQTT,
-Home Assistant: [`docs/home-assistant.md`](https://github.com/JigSawFr/PlayGuard/blob/main/docs/home-assistant.md)) up
+Home Assistant: [`docs/home-assistant.md`](https://github.com/boreale-labs/PlayGuard/blob/main/docs/home-assistant.md)) up
 while PlayGuard is closed. Without it the link only runs while PlayGuard is
 open; with it, the console stays online, publishes its state and play time,
 and carries out the orders Home Assistant sends, whatever is running.
@@ -27,7 +27,7 @@ boreale-kit's `tests/sysmodule_flow/`).
   boreale-link's `bl_session.c`),
   as the client `bl-<id>-link`, with `offline` as its last will. `<id>` is
   this system's: on an emuMMC it differs from the sysMMC's, so the two are
-  two devices ([`docs/sync-protocol.md`](https://github.com/JigSawFr/PlayGuard/blob/main/docs/sync-protocol.md)).
+  two devices ([`docs/sync-protocol.md`](https://github.com/boreale-labs/PlayGuard/blob/main/docs/sync-protocol.md)).
 - Every `poll_s` seconds, reads the parental controls and the play timer
   through PlayGuard's own service layer (`modules/playguard/core/`), and the play log of
   the last 7 days (`pdm:qry`, no game names: those come from `names.txt`,
@@ -156,7 +156,7 @@ it stopped; PlayGuard's report shows the last lines; the time the console slept 
 Home Assistant goes to
 `logs/reports/` with PlayGuard's. In `sd:/config/boreale/` it reads `agent.conf` (its checks, the journal's level and rotation) and writes `latest.conf` and `agent.log`, its journal (the library's README, « The agent's journal »). At boot it waits up to 10 s for the SD card,
 then tries again every 30 s.
-Details: [`docs/sync-protocol.md`](https://github.com/JigSawFr/PlayGuard/blob/main/docs/sync-protocol.md).
+Details: [`docs/sync-protocol.md`](https://github.com/boreale-labs/PlayGuard/blob/main/docs/sync-protocol.md).
 
 ## Build
 

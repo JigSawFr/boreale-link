@@ -1650,7 +1650,7 @@ static bool checks_versions(BlTls *tls, int64_t now)
         { "Atmosphere-NX/Atmosphere", offsetof(BlLatest, atmosphere) },
         { "CTCaer/hekate", offsetof(BlLatest, hekate) },
         { "impeeza/sys-patch", offsetof(BlLatest, syspatch) },
-        { "JigSawFr/boreale-ha", offsetof(BlLatest, integration) },
+        { "boreale-labs/boreale-ha", offsetof(BlLatest, integration) },
     };
     BlLatest l;
     mutexLock(&g_lock);

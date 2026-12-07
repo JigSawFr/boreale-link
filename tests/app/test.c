@@ -40,7 +40,7 @@ static void test_round_trip(void)
     snprintf(a.name, sizeof(a.name), "PlayGuard");
     snprintf(a.version, sizeof(a.version), "1.4.0");
     snprintf(a.nro, sizeof(a.nro), "switch/PlayGuard/PlayGuard.nro");
-    snprintf(a.repo, sizeof(a.repo), "JigSawFr/PlayGuard");
+    snprintf(a.repo, sizeof(a.repo), "boreale-labs/PlayGuard");
     char out[1024];
     size_t n = bl_app_write(&a, out, sizeof(out));
     CHECK(n > 0 && contains(out, "schema=1\n") && contains(out, "name=PlayGuard\n") && contains(out, "icon=\n"));
@@ -54,7 +54,7 @@ static void test_round_trip(void)
     bl_app_defaults(&b);
     bl_app_parse(&b, text, strlen(text));
     CHECK(b.read && !strcmp(b.name, "PlayGuard") && !strcmp(b.version, "1.4.0") && !b.icon[0]);
-    CHECK(!strcmp(b.nro, "switch/PlayGuard/PlayGuard.nro") && !strcmp(b.repo, "JigSawFr/PlayGuard"));
+    CHECK(!strcmp(b.nro, "switch/PlayGuard/PlayGuard.nro") && !strcmp(b.repo, "boreale-labs/PlayGuard"));
     CHECK(bl_app_may_write(&b));
     snprintf(b.version, sizeof(b.version), "1.5.0");
     BlApp copy = b;   // a copy keeps its kept lines
