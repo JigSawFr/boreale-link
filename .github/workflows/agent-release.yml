@@ -41,7 +41,7 @@ jobs:
           echo "kit=$(tr -d '[:space:]' < boreale-link/agent/KIT_REF)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: JigSawFr/boreale-kit
+          repository: boreale-labs/boreale-kit
           ref: ${{ steps.what.outputs.kit }}
           path: boreale-kit
           submodules: false

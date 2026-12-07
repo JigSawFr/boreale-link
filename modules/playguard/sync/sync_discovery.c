@@ -7,7 +7,7 @@
 #include "bl_json.h"
 #include "sync_entities.h"
 
-#define REPO_URL "https://github.com/JigSawFr/PlayGuard"
+#define REPO_URL "https://github.com/boreale-labs/PlayGuard"
 
 size_t sync_topic_base(const SyncConf *conf, char *out, size_t cap)
 {

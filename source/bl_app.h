@@ -52,7 +52,7 @@ typedef struct {
     char     version[BL_APP_VERSION_MAX];  // "1.4.0"
     char     nro[BL_APP_PATH_MAX];         // under the SD card's root: "switch/PlayGuard/PlayGuard.nro"
     char     icon[BL_APP_PATH_MAX];        // a JPEG under the SD card's root, "" the .nro's own
-    char     repo[BL_APP_REPO_MAX];        // where its releases are: "JigSawFr/PlayGuard"
+    char     repo[BL_APP_REPO_MAX];        // where its releases are: "boreale-labs/PlayGuard"
     bool     publish;                      // the homebrew's setting: the agent may publish its module (absent: no)
     bool     read;                         // the file had at least one line read
     BlKvFile file;                         // its schema, what it skipped, the lines kept
